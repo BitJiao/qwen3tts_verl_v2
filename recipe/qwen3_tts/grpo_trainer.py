@@ -79,6 +79,8 @@ def parse_args():
     parser.add_argument("--clip_ratio_high", type=float, default=None)
     parser.add_argument("--ratio_clip_min", type=float, default=-10.0)
     parser.add_argument("--ratio_clip_max", type=float, default=10.0)
+    parser.add_argument("--kl_coef", type=float, default=0.01)
+    parser.add_argument("--kl_sub_talker_coef", type=float, default=None)
     parser.add_argument("--max_new_tokens", type=int, default=2048)
     parser.add_argument("--temperature", type=float, default=0.9)
     parser.add_argument("--top_k", type=int, default=50)
@@ -487,11 +489,9 @@ def policy_loss_from_nll(
     nll: torch.Tensor,
     advantage: torch.Tensor,
     old_nll: torch.Tensor | None,
+    ref_nll: torch.Tensor | None,
     args,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    if args.algorithm == "grpo":
-        return advantage * nll, torch.ones_like(nll.detach())
-
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     if old_nll is None:
         raise ValueError(f"{args.algorithm} requires old_nll")
 
@@ -501,7 +501,16 @@ def policy_loss_from_nll(
     high = args.clip_ratio_high if args.clip_ratio_high is not None else args.clip_ratio
     clipped_ratio = ratio.clamp(1.0 - low, 1.0 + high)
     surrogate = torch.minimum(ratio * advantage, clipped_ratio * advantage)
-    return -surrogate, ratio.detach()
+    loss = -surrogate
+
+    kl_approx = None
+    if ref_nll is not None and args.kl_coef > 0.0:
+        # x = log(pi_ref / pi); exp(x) - x - 1 is the differentiable k3 estimator.
+        x = (nll - ref_nll.detach()).clamp(args.ratio_clip_min, args.ratio_clip_max)
+        kl_approx = torch.exp(x) - x - 1.0
+        loss = loss + args.kl_coef * kl_approx
+
+    return loss, ratio.detach(), kl_approx.detach() if kl_approx is not None else None
 
 
 def group_advantages(rewards: list[float], eps: float) -> torch.Tensor:
@@ -577,6 +586,8 @@ def main():
         raise ValueError("--group_size must be >= 2 for grouped RL post-training")
     if args.policy_epochs < 1:
         raise ValueError("--policy_epochs must be >= 1")
+    if args.kl_coef < 0.0:
+        raise ValueError("--kl_coef must be >= 0")
 
     local_model_dir = resolve_local_model_dir(args.model_path)
     device = torch.device(args.device if torch.cuda.is_available() or not args.device.startswith("cuda") else "cpu")
@@ -597,6 +608,13 @@ def main():
     tts = load_tts(local_model_dir, dtype, args.attn_implementation, device)
     if getattr(tts.model, "speaker_encoder", None) is None:
         raise ValueError("Qwen3-TTS GRPO training requires a Base checkpoint with speaker_encoder.")
+
+    ref_model = None
+    if args.kl_coef > 0.0:
+        ref_model = load_tts(local_model_dir, dtype, args.attn_implementation, device)
+        ref_model.model.eval()
+        for parameter in ref_model.model.parameters():
+            parameter.requires_grad_(False)
 
     rollout_models = [tts]
     extra_rollout_devices = [rollout_device for rollout_device in rollout_devices if rollout_device != main_device]
@@ -656,14 +674,14 @@ def main():
         for start in range(0, len(data), args.prompt_batch_size):
             step_start_time = time.perf_counter()
             prompt_batch = data[start : start + args.prompt_batch_size]
-            optimizer.zero_grad(set_to_none=True)
-
             step_rewards = []
             step_losses = []
             step_codec_losses = []
             step_sub_losses = []
             step_advantages = []
             step_ratios = []
+            step_kls = []
+            step_grad_norms = []
             zero_advantage_groups = 0
 
             for rollout_model in rollout_models:
@@ -694,37 +712,51 @@ def main():
                 step_rewards.extend(rewards)
                 step_advantages.extend(float(value) for value in advantages.detach().cpu())
 
-                tts.model.train()
                 for rollout_idx, codes in enumerate(codes_list):
                     train_batch = build_training_batch(sample, codes, tts.processor, config, device)
-                    old_nll = None
-                    if args.algorithm in {"ppo", "gspo"}:
-                        with torch.no_grad():
-                            old_nll, _, _ = qwen3_tts_nll(
-                                tts.model,
+                    tts.model.eval()
+                    with torch.no_grad():
+                        old_nll, _, _ = qwen3_tts_nll(
+                            tts.model,
+                            train_batch,
+                            sub_talker_loss_coef=args.sub_talker_loss_coef,
+                        )
+                        ref_nll = None
+                        if ref_model is not None:
+                            ref_nll, _, _ = qwen3_tts_nll(
+                                ref_model.model,
                                 train_batch,
                                 sub_talker_loss_coef=args.sub_talker_loss_coef,
                             )
-                    policy_items.append((train_batch, advantages[rollout_idx], old_nll))
+                    policy_items.append((train_batch, advantages[rollout_idx], old_nll, ref_nll))
 
-            loss_scale = float(max(len(policy_items), 1) * args.policy_epochs)
+            loss_scale = float(max(len(policy_items), 1))
             for _ in range(args.policy_epochs):
-                for train_batch, advantage, old_nll in policy_items:
+                optimizer.zero_grad(set_to_none=True)
+                tts.model.train()
+                for train_batch, advantage, old_nll, ref_nll in policy_items:
                     nll, codec_loss, sub_loss = qwen3_tts_nll(
                         tts.model,
                         train_batch,
                         sub_talker_loss_coef=args.sub_talker_loss_coef,
                     )
-                    raw_policy_loss, ratio = policy_loss_from_nll(nll, advantage, old_nll, args)
+                    raw_policy_loss, ratio, kl_val = policy_loss_from_nll(
+                        nll, advantage, old_nll, ref_nll, args
+                    )
                     loss = raw_policy_loss / loss_scale
                     loss.backward()
                     step_losses.append(float(loss.detach().cpu()))
                     step_codec_losses.append(float(codec_loss.cpu()))
                     step_sub_losses.append(float(sub_loss.cpu()))
                     step_ratios.append(float(ratio.cpu()))
+                    if kl_val is not None:
+                        step_kls.append(float(kl_val.cpu()))
 
-            grad_norm = torch.nn.utils.clip_grad_norm_(tts.model.parameters(), args.max_grad_norm)
-            optimizer.step()
+                grad_norm = torch.nn.utils.clip_grad_norm_(tts.model.parameters(), args.max_grad_norm)
+                optimizer.step()
+                step_grad_norms.append(
+                    float(grad_norm.detach().cpu()) if torch.is_tensor(grad_norm) else float(grad_norm)
+                )
             sync_rollout_models(tts, rollout_models)
             train_seconds = time.perf_counter() - train_start_time
 
@@ -762,8 +794,10 @@ def main():
                         "advantage_abs_mean": advantage_abs_mean,
                         "ratio_mean": float(np.mean(step_ratios)) if step_ratios else math.nan,
                         "ratio_std": float(np.std(step_ratios)) if step_ratios else math.nan,
+                        "kl_approx_mean": float(np.mean(step_kls)) if step_kls else math.nan,
+                        "kl_coef": args.kl_coef,
                         "zero_advantage_groups": zero_advantage_groups,
-                        "grad_norm": float(grad_norm.detach().cpu()) if torch.is_tensor(grad_norm) else float(grad_norm),
+                        "grad_norm": float(np.mean(step_grad_norms)) if step_grad_norms else math.nan,
                         "generated_rollouts": generated_rollouts,
                         "rollout_seconds": rollout_seconds,
                         "train_seconds": train_seconds,

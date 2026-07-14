@@ -177,6 +177,13 @@ class Qwen3TTSRayWorker:
         if getattr(self.tts.model, "speaker_encoder", None) is None:
             raise ValueError("Qwen3-TTS GRPO training requires a Base checkpoint with speaker_encoder.")
 
+        self.ref_model = None
+        if self.args.kl_coef > 0.0:
+            self.ref_model = load_tts(local_model_dir, dtype, self.args.attn_implementation, self.device)
+            self.ref_model.model.eval()
+            for parameter in self.ref_model.model.parameters():
+                parameter.requires_grad_(False)
+
         self.config = AutoConfig.from_pretrained(local_model_dir)
         self.reward_fn = import_reward_fn(self.args.reward_fn)
         self.optimizer = AdamW(
@@ -256,12 +263,12 @@ class Qwen3TTSRayWorker:
 
     def train_step(self, train_records: list[dict[str, Any]], loss_scale: float) -> dict[str, Any]:
         step_start_time = time.perf_counter()
-        self.optimizer.zero_grad(set_to_none=True)
-
         step_losses: list[float] = []
         step_codec_losses: list[float] = []
         step_sub_losses: list[float] = []
         step_ratios: list[float] = []
+        step_kls: list[float] = []
+        step_grad_norms: list[float] = []
 
         train_start_time = time.perf_counter()
         policy_items = []
@@ -269,37 +276,51 @@ class Qwen3TTSRayWorker:
             sample = record["sample"]
             codes_list = record["codes_list"]
             advantages = torch.tensor(record["advantages"], dtype=torch.float32, device=self.device)
-            self.tts.model.train()
             for rollout_idx, codes in enumerate(codes_list):
                 train_batch = build_training_batch(sample, codes, self.tts.processor, self.config, self.device)
-                old_nll = None
-                if self.args.algorithm in {"ppo", "gspo"}:
-                    with torch.no_grad():
-                        old_nll, _, _ = qwen3_tts_nll(
-                            self.tts.model,
+                self.tts.model.eval()
+                with torch.no_grad():
+                    old_nll, _, _ = qwen3_tts_nll(
+                        self.tts.model,
+                        train_batch,
+                        sub_talker_loss_coef=self.args.sub_talker_loss_coef,
+                    )
+                    ref_nll = None
+                    if self.ref_model is not None:
+                        ref_nll, _, _ = qwen3_tts_nll(
+                            self.ref_model.model,
                             train_batch,
                             sub_talker_loss_coef=self.args.sub_talker_loss_coef,
                         )
-                policy_items.append((train_batch, advantages[rollout_idx], old_nll))
+                policy_items.append((train_batch, advantages[rollout_idx], old_nll, ref_nll))
 
         for _ in range(self.args.policy_epochs):
-            for train_batch, advantage, old_nll in policy_items:
+            self.optimizer.zero_grad(set_to_none=True)
+            self.tts.model.train()
+            for train_batch, advantage, old_nll, ref_nll in policy_items:
                 nll, codec_loss, sub_loss = qwen3_tts_nll(
                     self.tts.model,
                     train_batch,
                     sub_talker_loss_coef=self.args.sub_talker_loss_coef,
                 )
-                raw_policy_loss, ratio = policy_loss_from_nll(nll, advantage, old_nll, self.args)
+                raw_policy_loss, ratio, kl_val = policy_loss_from_nll(
+                    nll, advantage, old_nll, ref_nll, self.args
+                )
                 loss = raw_policy_loss / loss_scale
                 loss.backward()
                 step_losses.append(float(loss.detach().cpu()))
                 step_codec_losses.append(float(codec_loss.cpu()))
                 step_sub_losses.append(float(sub_loss.cpu()))
                 step_ratios.append(float(ratio.cpu()))
+                if kl_val is not None:
+                    step_kls.append(float(kl_val.cpu()))
 
-        self._sync_gradients()
-        grad_norm = torch.nn.utils.clip_grad_norm_(self.tts.model.parameters(), self.args.max_grad_norm)
-        self.optimizer.step()
+            self._sync_gradients()
+            grad_norm = torch.nn.utils.clip_grad_norm_(self.tts.model.parameters(), self.args.max_grad_norm)
+            self.optimizer.step()
+            step_grad_norms.append(
+                float(grad_norm.detach().cpu()) if torch.is_tensor(grad_norm) else float(grad_norm)
+            )
         train_seconds = time.perf_counter() - train_start_time
 
         return {
@@ -310,7 +331,8 @@ class Qwen3TTSRayWorker:
             "codec_losses": step_codec_losses,
             "sub_losses": step_sub_losses,
             "ratios": step_ratios,
-            "grad_norm": float(grad_norm.detach().cpu()) if torch.is_tensor(grad_norm) else float(grad_norm),
+            "kls": step_kls,
+            "grad_norm": float(np.mean(step_grad_norms)) if step_grad_norms else math.nan,
             "train_seconds": train_seconds,
             "step_seconds": time.perf_counter() - step_start_time,
         }
@@ -332,6 +354,8 @@ def ray_main(args):
         raise ValueError("--group_size must be >= 2 for grouped RL post-training")
     if args.policy_epochs < 1:
         raise ValueError("--policy_epochs must be >= 1")
+    if args.kl_coef < 0.0:
+        raise ValueError("--kl_coef must be >= 0")
 
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -428,7 +452,7 @@ def ray_main(args):
                 step_start_time = time.perf_counter()
                 prompt_batch = data[start : start + args.prompt_batch_size]
                 rollout_assignments = _make_rollout_assignments(prompt_batch, args.group_size, num_workers)
-                loss_scale = float(max(len(prompt_batch) * args.group_size, 1) * args.policy_epochs)
+                loss_scale = float(max(len(prompt_batch) * args.group_size, 1))
 
                 rollout_refs = [
                     worker.rollout.remote(rollout_assignments[rank])
@@ -522,6 +546,7 @@ def ray_main(args):
                 step_codec_losses = [value for stats in worker_stats for value in stats["codec_losses"]]
                 step_sub_losses = [value for stats in worker_stats for value in stats["sub_losses"]]
                 step_ratios = [value for stats in worker_stats for value in stats["ratios"]]
+                step_kls = [value for stats in worker_stats for value in stats["kls"]]
                 train_seconds = max(float(stats["train_seconds"]) for stats in worker_stats)
 
                 print(
@@ -547,6 +572,8 @@ def ray_main(args):
                             "advantage_abs_mean": _mean([abs(value) for value in step_advantages]),
                             "ratio_mean": _mean(step_ratios),
                             "ratio_std": _std(step_ratios),
+                            "kl_approx_mean": _mean(step_kls),
+                            "kl_coef": args.kl_coef,
                             "zero_advantage_groups": zero_advantage_groups,
                             "grad_norm": _mean([float(stats["grad_norm"]) for stats in worker_stats]),
                             "generated_rollouts": generated_rollouts,
