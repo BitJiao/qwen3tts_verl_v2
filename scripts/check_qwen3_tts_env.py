@@ -65,6 +65,8 @@ def main() -> None:
         _fail("Qwen3-TTS finetuning/sft_12hz.py does not project text embeddings")
     if "codec_0_loss = F.cross_entropy" not in sft_source:
         _fail("Qwen3-TTS finetuning/sft_12hz.py does not use explicit codec-0 CE loss")
+    if "target_codec_mask = codec_mask[:, 1:]" not in sft_source:
+        _fail("Qwen3-TTS finetuning/sft_12hz.py still has one-frame-late sub-talker alignment")
     _ok("Qwen3-TTS upstream SFT script is patched")
 
     trainer_source = repo_root / "recipe" / "qwen3_tts" / "grpo_trainer.py"
@@ -75,6 +77,8 @@ def main() -> None:
         _fail("recipe.qwen3_tts.grpo_trainer does not use explicit codec_0 CE loss")
     if "sub_talker_loss = F.cross_entropy" not in source:
         _fail("recipe.qwen3_tts.grpo_trainer does not use explicit sub-talker CE loss")
+    if "align_sub_talker_targets(hidden_states, codec_ids, codec_mask)" not in source:
+        _fail("recipe.qwen3_tts.grpo_trainer still has one-frame-late sub-talker alignment")
     _ok("Qwen3-TTS RL loss uses text_projection plus explicit codec/sub-talker CE")
 
     sft_script = (repo_root / "recipe" / "qwen3_tts" / "run_qwen3_tts_sft_fsdp.sh").read_text()

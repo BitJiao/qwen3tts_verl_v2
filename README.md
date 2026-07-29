@@ -245,8 +245,9 @@ Default 8-rollout scripts use:
 recipe.qwen3_tts.combined_reward:compute_score
 ```
 
-It combines WER, MFCC similarity, and optional SpeechJudge-GRM. For a first
-environment check, set `REWARD_ASR_BACKEND=none` or use
+It combines character WER/CER, optional Mandarin pinyin accuracy, MFCC
+similarity, and optional SpeechJudge-GRM. For a first environment check, set
+`REWARD_ASR_BACKEND=none` or use
 `recipe.qwen3_tts.wer_sim_reward:compute_score`.
 
 SpeechJudge requires a separate environment; see
@@ -254,17 +255,24 @@ SpeechJudge requires a separate environment; see
 
 ## SeedTTS Evaluation
 
-Generate Qwen3-TTS outputs for a SeedTTS `meta.lst` or JSONL on all visible
-GPUs:
+Download the complete Seed-TTS test set and official metric assets:
+
+```bash
+BASE_PYTHON=/path/to/qwen3tts/python bash scripts/setup_seedtts_eval.sh
+```
+
+Generate and evaluate the Mandarin standard split:
 
 ```bash
 QWEN3_TTS_REPO=third_party/Qwen3-TTS \
 MODEL_PATH=models/Qwen3-TTS-12Hz-1.7B-Base \
-INPUT_JSONL=data/smoke/seedtts_meta.lst \
+PYTHON=/path/to/qwen3tts/python \
+EVAL_PYTHON=.seedtts-eval-venv/bin/python \
+SUBSET=zh/meta.lst \
 DEVICES=auto \
 OVERWRITE=1 \
-OUTPUT_DIR=results/qwen3_tts_seedtts \
-bash recipe/qwen3_tts/run_qwen3_tts_seedtts_eval_g8.sh
+OUTPUT_DIR=results/seedtts_zh \
+bash recipe/qwen3_tts/run_seedtts_benchmark.sh
 ```
 
 The input can be the official SeedTTS pipe format:
@@ -275,11 +283,12 @@ filename|prompt_text|prompt_wav|target_text|ground_truth_wav
 
 or JSONL with fields such as `sample_id`, `ref_text`, `ref_audio` or
 `ref_audio_path`, and `text` or `target_text`. The script writes generated
-audio to `OUTPUT_DIR/wav_res`, plus `manifest.jsonl`, `summary.json`,
-`meta.lst`, `wav_res_ref_text`, and `wav_res_ref_text.txt`. The generated
-`meta.lst` and `wav_res/` directory are compatible with the official
-`seed-tts-eval` `cal_wer.sh` / `cal_sim.sh` workflow.
-Set `OVERWRITE=1` only when replacing an existing output directory is intended.
+audio to `OUTPUT_DIR/wav_res`. Official Paraformer-zh/Whisper-large-v3 WER and
+fine-tuned WavLM-large SIM results go to `OUTPUT_DIR/metrics`. Mandarin output
+also reports pinyin CER, homophone substitutions, and the ASR error floor
+measured on the benchmark's ground-truth recordings. Use
+`SUBSET=zh/hardcase.lst` for the 400 hard cases, `STAGE=score` to score existing
+audio, or `RUN_SIM=0` to skip speaker similarity.
 
 ## Important Fixes
 

@@ -109,6 +109,7 @@ pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4
 pydub==0.25.1
+pypinyin==0.55.0
 Pygments==2.20.0
 pylatexenc==2.10
 python-dateutil==2.9.0.post0

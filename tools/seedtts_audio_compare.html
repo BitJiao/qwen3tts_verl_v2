@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seed-TTS 音频对比</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f4f6f8;
+      --surface: #ffffff;
+      --ink: #18202a;
+      --muted: #647180;
+      --line: #d9dee5;
+      --line-soft: #e9edf1;
+      --accent: #086f61;
+      --accent-soft: #e2f2ef;
+      --focus: #0b7f70;
+      --error: #a43131;
+      --warning: #9a5b0a;
+      --success: #08735f;
+      --header-height: 58px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: Inter, "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      font-size: 14px;
+      letter-spacing: 0;
+    }
+
+    button, input, select { font: inherit; letter-spacing: 0; }
+
+    header {
+      height: var(--header-height);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 0 24px;
+      background: #17212b;
+      color: #fff;
+      border-bottom: 1px solid #0d151d;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    #summary { color: #b9c4cf; font-size: 13px; }
+
+    main { padding: 16px 20px 24px; }
+
+    .focused-comparison { margin-bottom: 18px; }
+
+    .section-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 8px;
+    }
+
+    h2 { margin: 0; font-size: 15px; font-weight: 650; }
+
+    .section-context { color: var(--muted); font-size: 12px; }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .toolbar-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .segments {
+      display: inline-flex;
+      border: 1px solid #bbc4ce;
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .segments button {
+      min-width: 78px;
+      height: 36px;
+      padding: 0 14px;
+      border: 0;
+      border-right: 1px solid #bbc4ce;
+      background: transparent;
+      color: #354251;
+      cursor: pointer;
+    }
+
+    .segments button:last-child { border-right: 0; }
+    .segments button.active { background: var(--accent); color: #fff; }
+
+    .search {
+      width: min(360px, 48vw);
+      height: 36px;
+      border: 1px solid #bbc4ce;
+      border-radius: 6px;
+      background: var(--surface);
+      padding: 0 11px;
+      outline: none;
+    }
+
+    .search:focus { border-color: var(--focus); box-shadow: 0 0 0 2px rgba(11, 127, 112, .14); }
+
+    .action, .filter-select {
+      height: 36px;
+      border: 1px solid #bbc4ce;
+      border-radius: 6px;
+      padding: 0 12px;
+      color: #354251;
+      background: var(--surface);
+      cursor: pointer;
+    }
+
+    .filter-select { min-width: 210px; padding-right: 30px; }
+
+    .action:disabled { opacity: .45; cursor: default; }
+
+    .comparison-summary {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(190px, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .summary-item {
+      min-height: 66px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+
+    .summary-name { color: #3b4856; font-weight: 650; }
+    .summary-score { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .summary-score strong { color: var(--ink); }
+    .summary-score .improved { color: var(--success); }
+    .summary-score .regressed { color: var(--error); }
+
+    .delta {
+      display: inline-block;
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-weight: 650;
+    }
+
+    .delta.improved { color: var(--success); background: #e5f4ef; }
+    .delta.regressed { color: var(--error); background: #faeaea; }
+    .delta.equal { color: #596775; background: #edf0f3; }
+
+    .tone-score { color: #475768; }
+
+    .table-shell {
+      width: 100%;
+      overflow: auto;
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      min-width: 1720px;
+      border-collapse: separate;
+      border-spacing: 0;
+      table-layout: fixed;
+    }
+
+    .focused-table { min-width: 1120px; }
+    .focused-table .model-col { width: 150px; }
+    .focused-table .player-col { width: 310px; }
+    .focused-table .score-col { width: 130px; }
+    .focused-table .asr-col { width: 400px; }
+
+    th, td {
+      border-bottom: 1px solid var(--line-soft);
+      border-right: 1px solid var(--line-soft);
+      padding: 10px 12px;
+      vertical-align: middle;
+      text-align: left;
+      background: var(--surface);
+    }
+
+    th:last-child, td:last-child { border-right: 0; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover td { background: #f8fbfa; }
+
+    th {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      height: 42px;
+      background: #eef2f5;
+      color: #445160;
+      font-size: 12px;
+      font-weight: 650;
+      text-transform: none;
+    }
+
+    .name-col { width: 220px; }
+    .text-col { width: 360px; }
+    .audio-col { width: 310px; }
+
+    td.name {
+      color: #41505f;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+
+    td.text { line-height: 1.55; }
+
+    audio {
+      display: block;
+      width: 280px;
+      height: 40px;
+    }
+
+    .metric-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 7px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .wer {
+      color: var(--error);
+      font-weight: 700;
+    }
+
+    .wer.ok { color: var(--accent); }
+
+    .hypothesis {
+      margin-top: 5px;
+      color: #596775;
+      font-size: 12px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
+    .empty {
+      height: 160px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    .pager {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-top: 12px;
+      color: var(--muted);
+    }
+
+    .pager-actions { display: flex; align-items: center; gap: 8px; }
+
+    .error {
+      display: none;
+      margin-bottom: 12px;
+      padding: 10px 12px;
+      border: 1px solid #d99b9b;
+      background: #fff1f1;
+      color: #8e2929;
+    }
+
+    @media (max-width: 700px) {
+      header { padding: 0 14px; }
+      #summary { display: none; }
+      main { padding: 12px 10px 20px; }
+      .toolbar, .toolbar-group { width: 100%; }
+      .toolbar-group:last-child { justify-content: space-between; }
+      .comparison-summary { grid-template-columns: 1fr 1fr; }
+      .filter-select { flex: 1; min-width: 0; }
+      .search { flex: 1; width: auto; min-width: 0; }
+      .segments { width: 100%; }
+      .segments button { flex: 1; min-width: 0; }
+    }
+
+    @media (max-width: 460px) {
+      .comparison-summary { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Seed-TTS 音频对比</h1>
+    <div id="summary">加载中</div>
+  </header>
+
+  <main>
+    <div id="error" class="error"></div>
+    <section class="focused-comparison" aria-labelledby="focused-title">
+      <div class="section-heading">
+        <h2 id="focused-title">绕口令模型横向对比</h2>
+        <span id="focused-context" class="section-context">加载中</span>
+      </div>
+      <div class="table-shell">
+        <table class="focused-table">
+          <thead>
+            <tr>
+              <th class="model-col">模型</th>
+              <th class="player-col">音频</th>
+              <th class="score-col">字符 WER</th>
+              <th class="score-col">TONE3-PER</th>
+              <th class="asr-col">ASR</th>
+            </tr>
+          </thead>
+          <tbody id="focused-rows">
+            <tr><td class="empty" colspan="5">加载中</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <div class="toolbar">
+      <div class="toolbar-group segments" role="tablist" aria-label="数据集">
+        <button type="button" data-dataset="zh" class="active">中文</button>
+        <button type="button" data-dataset="en">英文</button>
+        <button type="button" data-dataset="hard">Hardcase</button>
+      </div>
+      <div class="toolbar-group">
+        <label for="filter">差异筛选</label>
+        <select id="filter" class="filter-select">
+          <option value="all">全部音频</option>
+          <option value="char_improved">字符 GRPO 改善（强到弱）</option>
+          <option value="char_regressed">字符 GRPO 退化（严重到轻微）</option>
+          <option value="pinyin_improved">无声调拼音 GRPO 改善</option>
+          <option value="pinyin_regressed">无声调拼音 GRPO 退化</option>
+          <option value="tone3_improved">声调 GRPO 改善（强到弱）</option>
+          <option value="tone3_regressed">声调 GRPO 退化（严重到轻微）</option>
+          <option value="base_ok_all_wrong">Base 正确、三种 GRPO 都错误</option>
+        </select>
+        <input id="search" class="search" type="search" placeholder="搜索音频名称或文本" autocomplete="off">
+        <button id="random" class="action" type="button">随机一页</button>
+      </div>
+    </div>
+
+    <div id="comparison-summary" class="comparison-summary" aria-label="相对 Base 的逐样本统计"></div>
+
+    <div class="table-shell">
+      <table>
+        <thead>
+          <tr>
+            <th class="name-col">音频名称</th>
+            <th class="text-col">文本</th>
+            <th class="audio-col">Base</th>
+            <th class="audio-col">字符 GRPO</th>
+            <th class="audio-col">拼音 GRPO（无声调）</th>
+            <th class="audio-col">声调 GRPO（TONE3）</th>
+          </tr>
+        </thead>
+        <tbody id="rows">
+          <tr><td class="empty" colspan="6">加载中</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pager">
+      <span id="range"></span>
+      <div class="pager-actions">
+        <button id="prev" class="action" type="button">上一页</button>
+        <button id="next" class="action" type="button">下一页</button>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const state = {
+      dataset: 'zh',
+      filter: 'all',
+      offset: 0,
+      limit: 30,
+      total: 0,
+      query: '',
+    };
+    const rowsEl = document.querySelector('#rows');
+    const rangeEl = document.querySelector('#range');
+    const summaryEl = document.querySelector('#summary');
+    const errorEl = document.querySelector('#error');
+    const searchEl = document.querySelector('#search');
+    const comparisonSummaryEl = document.querySelector('#comparison-summary');
+    let searchTimer;
+
+    function bindExclusivePlayback() {
+      document.querySelectorAll('audio').forEach(player => {
+        if (player.dataset.exclusiveBound === 'true') return;
+        player.dataset.exclusiveBound = 'true';
+        player.addEventListener('play', event => {
+          document.querySelectorAll('audio').forEach(other => {
+            if (other !== event.currentTarget) other.pause();
+          });
+        });
+      });
+    }
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+    }
+
+    function audioPlayer(src, label) {
+      return `<audio controls preload="none" aria-label="${escapeHtml(label)}"><source src="${escapeHtml(src)}" type="audio/wav"></audio>`;
+    }
+
+    function deltaBadge(delta) {
+      if (delta === 0) return '<span class="delta equal">持平</span>';
+      const direction = delta < 0 ? 'improved' : 'regressed';
+      const label = delta < 0 ? '改善' : '退化';
+      const sign = delta > 0 ? '+' : '';
+      return `<span class="delta ${direction}">${label} ${sign}${(delta * 100).toFixed(2)} pp</span>`;
+    }
+
+    function evaluation(metric, model) {
+      const percent = (metric.wer * 100).toFixed(2);
+      const okClass = metric.wer === 0 ? ' ok' : '';
+      const details = `插 ${formatPercent(metric.insertion)} · 漏 ${formatPercent(metric.deletion)} · 替 ${formatPercent(metric.substitution)}`;
+      const comparison = model === 'base' ? '' : deltaBadge(metric.delta_wer);
+      const toneScore = state.dataset === 'en' ? '' : `<span class="tone-score">TONE3-PER ${formatPercent(metric.tone3_per)}</span>`;
+      return `
+        <div class="metric-line">
+          <span class="wer${okClass}">WER ${percent}%</span>
+          ${comparison}
+        </div>
+        <div class="metric-line"><span>${details}</span>${toneScore}</div>
+        <div class="hypothesis">ASR：${escapeHtml(metric.hypothesis)}</div>`;
+    }
+
+    function renderComparisonSummary(summary) {
+      const labels = {
+        base: 'Base',
+        char: '字符 GRPO',
+        pinyin: '拼音 GRPO（无声调）',
+        tone3: '声调 GRPO（TONE3）',
+      };
+      comparisonSummaryEl.innerHTML = Object.entries(labels).map(([model, label]) => {
+        const metric = summary.models[model];
+        const counts = model === 'base'
+          ? `统计 ${summary.sample_count} 条样本`
+          : `<span class="improved">改善 ${metric.improved}</span> · 持平 ${metric.equal} · <span class="regressed">退化 ${metric.regressed}</span>`;
+        const delta = model === 'base' ? '' : ` · 样本均值差 ${metric.mean_delta >= 0 ? '+' : ''}${formatPercent(metric.mean_delta)}`;
+        return `<div class="summary-item"><div class="summary-name">${label}</div><div class="summary-score"><strong>样本均值 WER ${formatPercent(metric.mean_wer)}</strong>${delta}<br>${counts}</div></div>`;
+      }).join('');
+    }
+
+    function formatPercent(value) {
+      return `${(value * 100).toFixed(2)}%`;
+    }
+
+    async function loadFocusedComparison() {
+      const body = document.querySelector('#focused-rows');
+      try {
+        const response = await fetch('/api/focused-comparison');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        document.querySelector('#focused-context').textContent = `${data.id}.wav · ${data.text}`;
+        body.innerHTML = data.items.map(item => {
+          const metric = item.metrics;
+          const werClass = metric.wer === 0 ? ' ok' : '';
+          const pinyinClass = metric.tone3_per === 0 ? ' ok' : '';
+          return `
+            <tr>
+              <td><strong>${escapeHtml(item.label)}</strong></td>
+              <td>${audioPlayer(item.audio, `${data.id} ${item.label}`)}</td>
+              <td><span class="wer${werClass}">${formatPercent(metric.wer)}</span></td>
+              <td><span class="wer${pinyinClass}">${formatPercent(metric.tone3_per)}</span></td>
+              <td class="hypothesis">${escapeHtml(metric.hypothesis || '未识别')}</td>
+            </tr>`;
+        }).join('');
+        bindExclusivePlayback();
+      } catch (error) {
+        body.innerHTML = '<tr><td class="empty" colspan="5">加载失败</td></tr>';
+        errorEl.textContent = `横向对比加载失败：${error.message}`;
+        errorEl.style.display = 'block';
+      }
+    }
+
+    async function loadRows() {
+      errorEl.style.display = 'none';
+      rowsEl.innerHTML = '<tr><td class="empty" colspan="6">加载中</td></tr>';
+      const params = new URLSearchParams({
+        dataset: state.dataset,
+        offset: String(state.offset),
+        limit: String(state.limit),
+        q: state.query,
+        filter: state.filter,
+      });
+
+      try {
+        const response = await fetch(`/api/items?${params}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        state.total = data.total;
+        renderComparisonSummary(data.summary);
+
+        if (!data.items.length) {
+          rowsEl.innerHTML = '<tr><td class="empty" colspan="6">没有匹配结果</td></tr>';
+        } else {
+          rowsEl.innerHTML = data.items.map(item => `
+            <tr>
+              <td class="name">${escapeHtml(item.id)}.wav</td>
+              <td class="text">${escapeHtml(item.text)}</td>
+              <td>${audioPlayer(item.audio.base, `${item.id} Base`)}${evaluation(item.metrics.base, 'base')}</td>
+              <td>${audioPlayer(item.audio.char, `${item.id} 字符 GRPO`)}${evaluation(item.metrics.char, 'char')}</td>
+              <td>${audioPlayer(item.audio.pinyin, `${item.id} 拼音 GRPO 无声调`)}${evaluation(item.metrics.pinyin, 'pinyin')}</td>
+              <td>${audioPlayer(item.audio.tone3, `${item.id} 声调 GRPO TONE3`)}${evaluation(item.metrics.tone3, 'tone3')}</td>
+            </tr>`).join('');
+        }
+
+        const first = data.total ? data.offset + 1 : 0;
+        const last = Math.min(data.offset + data.items.length, data.total);
+        rangeEl.textContent = `${first}-${last} / ${data.total}`;
+        const filterLabel = document.querySelector('#filter').selectedOptions[0].textContent;
+        summaryEl.textContent = `${data.label} · ${filterLabel} · ${data.total} 条`;
+        document.querySelector('#prev').disabled = data.offset <= 0;
+        document.querySelector('#next').disabled = data.offset + data.limit >= data.total;
+
+        bindExclusivePlayback();
+      } catch (error) {
+        rowsEl.innerHTML = '<tr><td class="empty" colspan="6">加载失败</td></tr>';
+        errorEl.textContent = `加载失败：${error.message}`;
+        errorEl.style.display = 'block';
+      }
+    }
+
+    document.querySelectorAll('[data-dataset]').forEach(button => {
+      button.addEventListener('click', () => {
+        document.querySelectorAll('[data-dataset]').forEach(item => item.classList.remove('active'));
+        button.classList.add('active');
+        state.dataset = button.dataset.dataset;
+        state.offset = 0;
+        loadRows();
+      });
+    });
+
+    searchEl.addEventListener('input', () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        state.query = searchEl.value.trim();
+        state.offset = 0;
+        loadRows();
+      }, 250);
+    });
+
+    document.querySelector('#filter').addEventListener('change', event => {
+      state.filter = event.currentTarget.value;
+      state.offset = 0;
+      loadRows();
+    });
+
+    document.querySelector('#prev').addEventListener('click', () => {
+      state.offset = Math.max(0, state.offset - state.limit);
+      loadRows();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    document.querySelector('#next').addEventListener('click', () => {
+      state.offset += state.limit;
+      loadRows();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    document.querySelector('#random').addEventListener('click', () => {
+      const pageCount = Math.max(1, Math.ceil(state.total / state.limit));
+      state.offset = Math.floor(Math.random() * pageCount) * state.limit;
+      loadRows();
+    });
+
+    loadFocusedComparison();
+    loadRows();
+  </script>
+</body>
+</html>

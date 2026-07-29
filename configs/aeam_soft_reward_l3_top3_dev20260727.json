@@ -1,0 +1,33 @@
+{
+  "description": "Per-head AEAM hinge thresholds fitted only on successful calibration samples.",
+  "source": "phase0_attention/runs/base_eager_calibration_seed20260727_with_centers",
+  "split": "calibration",
+  "success_samples": 9,
+  "selected_heads": ["3:0", "3:1", "3:13"],
+  "quantiles": {
+    "max_backward_jump": 0.95,
+    "max_forward_jump": 0.95,
+    "soft_coverage": 0.05,
+    "absolute_endpoint_gap": 0.95
+  },
+  "heads": {
+    "3:0": {
+      "max_backward_jump": 3.8698718633363196,
+      "max_forward_jump": 3.5467028653944945,
+      "soft_coverage": 0.9346534653465347,
+      "absolute_endpoint_gap": 0.06645778692520148
+    },
+    "3:1": {
+      "max_backward_jump": 7.639793191082626,
+      "max_forward_jump": 5.452715261173423,
+      "soft_coverage": 0.9168316831683169,
+      "absolute_endpoint_gap": 0.13155958704016246
+    },
+    "3:13": {
+      "max_backward_jump": 3.9926790260518397,
+      "max_forward_jump": 3.3449622821736256,
+      "soft_coverage": 0.9186534653465347,
+      "absolute_endpoint_gap": 0.09984472187567256
+    }
+  }
+}

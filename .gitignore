@@ -1,4 +1,13 @@
 **/*.pt
+**/*.pth
+**/*.bin
+**/*.safetensors
+**/*.ckpt
+**/*.wav
+**/*.flac
+**/*.mp3
+**/*.npy
+**/*.npz
 **/checkpoints
 **/wget-log
 **/_build/
@@ -127,6 +136,8 @@ ENV/
 /data/*
 !/data/smoke/
 !/data/smoke/**
+!/data/**/*.json
+!/data/**/*.jsonl
 
 
 # local logs
@@ -142,3 +153,10 @@ outputs
 !/models/sources/**
 /pretrained/
 /.speechjudge-venv/
+/.seedtts-eval-venv/
+/phase0_attention/.plot-venv/
+/phase0_attention/**/attention_maps/
+/phase0_attention/**/*.png
+/phase0_attention/**/*.pdf
+/phase1_aci/**/*.png
+/phase1_aci/**/*.pdf

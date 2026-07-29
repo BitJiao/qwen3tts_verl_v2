@@ -18,18 +18,23 @@ from transformers import AutoConfig
 
 from recipe.qwen3_tts.grpo_trainer import (
     build_training_batch,
-    call_rewards,
+    call_reward_results,
     format_eta,
     generate_voice_clone_rollouts,
     group_advantages,
+    grpo_loss_from_token_log_probs,
     import_reward_fn,
     load_jsonl,
     load_tts,
     parse_rollout_devices,
     policy_loss_from_nll,
+    policy_loss_from_token_log_probs,
     qwen3_tts_nll,
+    qwen3_tts_token_log_probs,
     resolve_local_model_dir,
     save_checkpoint,
+    split_policy_minibatches,
+    temporal_action_advantages,
     torch_dtype,
 )
 
@@ -93,7 +98,15 @@ def _runtime_env() -> dict[str, dict[str, str]]:
         "ASR_DEVICE",
         "ASR_DEVICE_INDEX",
         "ASR_BATCH_SIZE",
+        "ASR_LANGUAGE",
+        "ASR_ATTN_IMPLEMENTATION",
+        "ASR_MAX_NEW_TOKENS",
+        "ASR_FORCED_ALIGNER_PATH",
+        "ASR_FORCED_ALIGNER_DEVICE",
+        "ASR_FORCED_ALIGNER_DTYPE",
+        "ASR_FORCED_ALIGNER_ATTN_IMPLEMENTATION",
         "REWARD_WER_WEIGHT",
+        "REWARD_PINYIN_WEIGHT",
         "REWARD_SIM_WEIGHT",
         "REWARD_JUDGE_WEIGHT",
         "REWARD_DURATION_WEIGHT",
@@ -209,7 +222,7 @@ class Qwen3TTSRayWorker:
         generated_rollouts = 0
         with torch.no_grad():
             for item in rollout_assignments:
-                codes_list, wavs, sample_rate = generate_voice_clone_rollouts(
+                codes_list, wavs, sample_rate, reward_metadata = generate_voice_clone_rollouts(
                     self.tts,
                     item["sample"],
                     int(item["count"]),
@@ -220,14 +233,16 @@ class Qwen3TTSRayWorker:
                     "sample_idx": int(item["sample_idx"]),
                     "sample": item["sample"],
                     "codes_list": [codes.detach().cpu() for codes in codes_list],
+                    "reward_metadata": reward_metadata,
                 }
                 if self.args.ray_reward_on_worker:
-                    record["rewards"] = call_rewards(
+                    record["reward_results"] = call_reward_results(
                         self.reward_fn,
                         sample=item["sample"],
                         wavs=wavs,
                         sample_rate=sample_rate,
                         codes_list=codes_list,
+                        reward_metadata=reward_metadata,
                     )
                 else:
                     record["wavs"] = wavs
@@ -275,52 +290,96 @@ class Qwen3TTSRayWorker:
         for record in train_records:
             sample = record["sample"]
             codes_list = record["codes_list"]
-            advantages = torch.tensor(record["advantages"], dtype=torch.float32, device=self.device)
+            advantages = record["advantages"]
             for rollout_idx, codes in enumerate(codes_list):
                 train_batch = build_training_batch(sample, codes, self.tts.processor, self.config, self.device)
                 self.tts.model.eval()
                 with torch.no_grad():
-                    old_nll, _, _ = qwen3_tts_nll(
-                        self.tts.model,
-                        train_batch,
-                        sub_talker_loss_coef=self.args.sub_talker_loss_coef,
-                    )
-                    ref_nll = None
-                    if self.ref_model is not None:
-                        ref_nll, _, _ = qwen3_tts_nll(
-                            self.ref_model.model,
+                    if self.args.algorithm == "gspo" or self.args.temporal_token_rewards:
+                        old_policy_values, _, _, _ = qwen3_tts_token_log_probs(
+                            self.tts.model,
                             train_batch,
                             sub_talker_loss_coef=self.args.sub_talker_loss_coef,
                         )
-                policy_items.append((train_batch, advantages[rollout_idx], old_nll, ref_nll))
+                        ref_policy_values = None
+                        if self.ref_model is not None:
+                            ref_policy_values, _, _, _ = qwen3_tts_token_log_probs(
+                                self.ref_model.model,
+                                train_batch,
+                                sub_talker_loss_coef=self.args.sub_talker_loss_coef,
+                            )
+                    else:
+                        old_policy_values, _, _ = qwen3_tts_nll(
+                            self.tts.model,
+                            train_batch,
+                            sub_talker_loss_coef=self.args.sub_talker_loss_coef,
+                        )
+                        ref_policy_values = None
+                        if self.ref_model is not None:
+                            ref_policy_values, _, _ = qwen3_tts_nll(
+                                self.ref_model.model,
+                                train_batch,
+                                sub_talker_loss_coef=self.args.sub_talker_loss_coef,
+                            )
+                policy_items.append(
+                    (
+                        train_batch,
+                        torch.as_tensor(advantages[rollout_idx], dtype=torch.float32, device=self.device),
+                        old_policy_values,
+                        ref_policy_values,
+                    )
+                )
 
+        policy_minibatches = split_policy_minibatches(policy_items, self.args.policy_minibatches)
+        minibatch_loss_scale = max(loss_scale / float(self.args.policy_minibatches), 1.0)
         for _ in range(self.args.policy_epochs):
-            self.optimizer.zero_grad(set_to_none=True)
-            self.tts.model.train()
-            for train_batch, advantage, old_nll, ref_nll in policy_items:
-                nll, codec_loss, sub_loss = qwen3_tts_nll(
-                    self.tts.model,
-                    train_batch,
-                    sub_talker_loss_coef=self.args.sub_talker_loss_coef,
-                )
-                raw_policy_loss, ratio, kl_val = policy_loss_from_nll(
-                    nll, advantage, old_nll, ref_nll, self.args
-                )
-                loss = raw_policy_loss / loss_scale
-                loss.backward()
-                step_losses.append(float(loss.detach().cpu()))
-                step_codec_losses.append(float(codec_loss.cpu()))
-                step_sub_losses.append(float(sub_loss.cpu()))
-                step_ratios.append(float(ratio.cpu()))
-                if kl_val is not None:
-                    step_kls.append(float(kl_val.cpu()))
+            for policy_minibatch in policy_minibatches:
+                self.optimizer.zero_grad(set_to_none=True)
+                self.tts.model.train()
+                for train_batch, advantage, old_policy_values, ref_policy_values in policy_minibatch:
+                    if self.args.algorithm == "gspo" or self.args.temporal_token_rewards:
+                        policy_values, token_weights, codec_loss, sub_loss = qwen3_tts_token_log_probs(
+                            self.tts.model,
+                            train_batch,
+                            sub_talker_loss_coef=self.args.sub_talker_loss_coef,
+                        )
+                        loss_fn = (
+                            policy_loss_from_token_log_probs
+                            if self.args.algorithm == "gspo"
+                            else grpo_loss_from_token_log_probs
+                        )
+                        raw_policy_loss, ratio, kl_val = loss_fn(
+                            policy_values, advantage, old_policy_values, ref_policy_values,
+                            self.args, token_weights=token_weights,
+                        )
+                    else:
+                        policy_values, codec_loss, sub_loss = qwen3_tts_nll(
+                            self.tts.model,
+                            train_batch,
+                            sub_talker_loss_coef=self.args.sub_talker_loss_coef,
+                        )
+                        raw_policy_loss, ratio, kl_val = policy_loss_from_nll(
+                            policy_values,
+                            advantage,
+                            old_policy_values,
+                            ref_policy_values,
+                            self.args,
+                        )
+                    loss = raw_policy_loss / minibatch_loss_scale
+                    loss.backward()
+                    step_losses.append(float(loss.detach().cpu()))
+                    step_codec_losses.append(float(codec_loss.cpu()))
+                    step_sub_losses.append(float(sub_loss.cpu()))
+                    step_ratios.append(float(ratio.cpu()))
+                    if kl_val is not None:
+                        step_kls.append(float(kl_val.cpu()))
 
-            self._sync_gradients()
-            grad_norm = torch.nn.utils.clip_grad_norm_(self.tts.model.parameters(), self.args.max_grad_norm)
-            self.optimizer.step()
-            step_grad_norms.append(
-                float(grad_norm.detach().cpu()) if torch.is_tensor(grad_norm) else float(grad_norm)
-            )
+                self._sync_gradients()
+                grad_norm = torch.nn.utils.clip_grad_norm_(self.tts.model.parameters(), self.args.max_grad_norm)
+                self.optimizer.step()
+                step_grad_norms.append(
+                    float(grad_norm.detach().cpu()) if torch.is_tensor(grad_norm) else float(grad_norm)
+                )
         train_seconds = time.perf_counter() - train_start_time
 
         return {
@@ -356,6 +415,12 @@ def ray_main(args):
         raise ValueError("--policy_epochs must be >= 1")
     if args.kl_coef < 0.0:
         raise ValueError("--kl_coef must be >= 0")
+    if args.sub_talker_loss_coef < 0.0:
+        raise ValueError("--sub_talker_loss_coef must be >= 0")
+    if args.temporal_token_rewards and args.algorithm != "grpo":
+        raise ValueError("--temporal_token_rewards currently requires --algorithm grpo")
+    if args.temporal_reward_weight < 0.0:
+        raise ValueError("--temporal_reward_weight must be >= 0")
 
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -427,6 +492,8 @@ def ray_main(args):
                     "group_size": args.group_size,
                     "algorithm": args.algorithm,
                     "policy_epochs": args.policy_epochs,
+                    "policy_minibatches": args.policy_minibatches,
+                    "sub_talker_loss_coef": args.sub_talker_loss_coef,
                     "num_epochs": args.num_epochs,
                     "max_steps": args.max_steps,
                     "steps_per_epoch": steps_per_epoch,
@@ -476,17 +543,20 @@ def ray_main(args):
                 for sample_idx in sorted(records_by_sample):
                     sample = prompt_batch[sample_idx]
                     flat_codes = []
-                    flat_rewards = []
+                    flat_reward_results = []
                     flat_wavs = []
+                    flat_reward_metadata = []
                     sample_rate = None
                     slices = []
                     for worker_rank, record in records_by_sample[sample_idx]:
                         start_offset = len(flat_codes)
                         flat_codes.extend(record["codes_list"])
                         if args.ray_reward_on_worker:
-                            flat_rewards.extend(record["rewards"])
+                            flat_reward_results.extend(record["reward_results"])
                         else:
                             flat_wavs.extend(record["wavs"])
+                            if record.get("reward_metadata") is not None:
+                                flat_reward_metadata.extend(record["reward_metadata"])
                             if sample_rate is None:
                                 sample_rate = record["sample_rate"]
                             elif sample_rate != record["sample_rate"]:
@@ -498,13 +568,16 @@ def ray_main(args):
                         slices.append((worker_rank, record, start_offset, end_offset))
 
                     if not args.ray_reward_on_worker:
-                        flat_rewards = call_rewards(
+                        flat_reward_results = call_reward_results(
                             reward_fn,
                             sample=sample,
                             wavs=flat_wavs,
                             sample_rate=sample_rate,
                             codes_list=flat_codes,
+                            reward_metadata=flat_reward_metadata or None,
                         )
+
+                    flat_rewards = [float(result["score"]) for result in flat_reward_results]
 
                     if len(flat_rewards) != len(flat_codes):
                         raise RuntimeError(
@@ -516,6 +589,16 @@ def ray_main(args):
                     if torch.count_nonzero(advantages).item() == 0:
                         zero_advantage_groups += 1
                     advantage_values = [float(value) for value in advantages.tolist()]
+                    rollout_advantages = (
+                        temporal_action_advantages(
+                            flat_reward_results,
+                            advantages,
+                            flat_codes,
+                            args.temporal_reward_weight,
+                        )
+                        if args.temporal_token_rewards
+                        else advantage_values
+                    )
                     step_rewards.extend(flat_rewards)
                     step_advantages.extend(advantage_values)
 
@@ -524,7 +607,7 @@ def ray_main(args):
                             {
                                 "sample": record["sample"],
                                 "codes_list": record["codes_list"],
-                                "advantages": advantage_values[start_offset:end_offset],
+                                "advantages": rollout_advantages[start_offset:end_offset],
                             }
                         )
 

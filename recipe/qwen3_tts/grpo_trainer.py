@@ -23,6 +23,9 @@ from torch.optim import AdamW
 from transformers import AutoConfig
 
 import recipe.qwen3_tts.register  # noqa: F401
+from phase0_attention.boundaries import non_streaming_icl_boundaries
+from recipe.qwen3_tts.aeam_reward_capture import BatchedAEAMCapture, parse_selected_heads
+from verl.utils.qwen3_tts import align_sub_talker_targets
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -74,6 +77,12 @@ def parse_args():
     parser.add_argument("--sub_talker_loss_coef", type=float, default=0.3)
     parser.add_argument("--advantage_eps", type=float, default=1e-6)
     parser.add_argument("--policy_epochs", type=int, default=1)
+    parser.add_argument(
+        "--policy_minibatches",
+        type=int,
+        default=1,
+        help="Split each rollout batch into this many optimizer steps. GSPO uses 4 in the paper setting.",
+    )
     parser.add_argument("--clip_ratio", type=float, default=0.2)
     parser.add_argument("--clip_ratio_low", type=float, default=None)
     parser.add_argument("--clip_ratio_high", type=float, default=None)
@@ -107,6 +116,17 @@ def parse_args():
         "--ray_reward_on_worker",
         action="store_true",
         help="Compute rewards on rollout workers. Use only for reward functions that score candidates independently.",
+    )
+    parser.add_argument(
+        "--temporal_token_rewards",
+        action="store_true",
+        help="Apply reward-provided frame credit as per-action GRPO advantages.",
+    )
+    parser.add_argument(
+        "--temporal_reward_weight",
+        type=float,
+        default=0.25,
+        help="Weight of local frame credit added to the sequence-level group advantage.",
     )
     return parser.parse_args()
 
@@ -243,20 +263,73 @@ def call_rewards(
     wavs: list[np.ndarray],
     sample_rate: int,
     codes_list: list[torch.Tensor],
+    reward_metadata: list[dict[str, Any]] | None = None,
 ) -> list[float]:
+    return [
+        float(result["score"])
+        for result in call_reward_results(
+            reward_fn,
+            sample,
+            wavs,
+            sample_rate,
+            codes_list,
+            reward_metadata=reward_metadata,
+        )
+    ]
+
+
+def call_reward_results(
+    reward_fn: Callable[..., float],
+    sample: dict[str, Any],
+    wavs: list[np.ndarray],
+    sample_rate: int,
+    codes_list: list[torch.Tensor],
+    reward_metadata: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     module = importlib.import_module(reward_fn.__module__)
+    result_fn = getattr(module, "compute_reward_results", None)
+    if callable(result_fn):
+        try:
+            values = result_fn(
+                sample=sample,
+                wavs=wavs,
+                sample_rate=sample_rate,
+                audio_codes_list=codes_list,
+                reward_metadata=reward_metadata,
+            )
+        except TypeError:
+            values = result_fn(sample, wavs, sample_rate, codes_list)
+        if len(values) != len(wavs):
+            raise ValueError(f"Batch reward returned {len(values)} results for {len(wavs)} wavs")
+        normalized = []
+        for value in values:
+            if not isinstance(value, dict) or "score" not in value:
+                raise TypeError("compute_reward_results must return dicts containing a score")
+            item = dict(value)
+            item["score"] = float(item["score"])
+            if "frame_rewards" in item:
+                item["frame_rewards"] = [float(reward) for reward in item["frame_rewards"]]
+            normalized.append(item)
+        return normalized
+
     batch_fn = getattr(module, "compute_scores", None)
     if callable(batch_fn):
         try:
-            values = batch_fn(sample=sample, wavs=wavs, sample_rate=sample_rate, audio_codes_list=codes_list)
+            values = batch_fn(
+                sample=sample,
+                wavs=wavs,
+                sample_rate=sample_rate,
+                audio_codes_list=codes_list,
+                reward_metadata=reward_metadata,
+            )
         except TypeError:
             values = batch_fn(sample, wavs, sample_rate, codes_list)
         values = [float(value) for value in values]
         if len(values) != len(wavs):
             raise ValueError(f"Batch reward returned {len(values)} values for {len(wavs)} wavs")
-        return values
+        return [{"score": value} for value in values]
     return [
-        call_reward(reward_fn, sample=sample, wav=wav, sample_rate=sample_rate, codes=codes)
+        {"score": call_reward(reward_fn, sample=sample, wav=wav, sample_rate=sample_rate, codes=codes)}
         for codes, wav in zip(codes_list, wavs)
     ]
 
@@ -267,7 +340,7 @@ def generate_voice_clone_rollouts(
     sample: dict[str, Any],
     group_size: int,
     args,
-) -> tuple[list[torch.Tensor], list[np.ndarray], int]:
+) -> tuple[list[torch.Tensor], list[np.ndarray], int, list[dict[str, Any]] | None]:
     text = sample["text"]
     language = sample.get("language", "Auto")
     ref_audio = sample["ref_audio"]
@@ -294,7 +367,7 @@ def generate_voice_clone_rollouts(
         else:
             ref_ids.append(tts._tokenize_texts([tts._build_ref_text(item.ref_text)])[0])
 
-    codes, _ = tts.model.generate(
+    generate_kwargs = dict(
         input_ids=input_ids,
         ref_ids=ref_ids,
         voice_clone_prompt=voice_clone_prompt,
@@ -309,6 +382,35 @@ def generate_voice_clone_rollouts(
         subtalker_top_p=args.subtalker_top_p,
         subtalker_temperature=args.subtalker_temperature,
         max_new_tokens=args.max_new_tokens,
+    )
+    aeam_weight = float(os.environ.get("TONE_AEAM_WEIGHT", "0"))
+    capture = None
+    if aeam_weight > 0.0:
+        target_text_tokens = int(input_ids[0][:, 3:-5].shape[1])
+        reference_text_tokens = 0
+        reference_audio_tokens = 0
+        if not args.x_vector_only_mode:
+            reference_text_tokens = int(ref_ids[0][:, 3:-2].shape[1])
+            reference_audio_tokens = int(voice_clone_prompt["ref_code"][0].shape[0])
+        boundaries = non_streaming_icl_boundaries(
+            reference_text_tokens=reference_text_tokens,
+            target_text_tokens=target_text_tokens,
+            reference_audio_tokens=reference_audio_tokens,
+            explicit_language=str(language).lower() != "auto",
+            has_speaker_embedding=True,
+        )
+        capture = BatchedAEAMCapture(
+            tts.model.talker.model,
+            selected_heads=parse_selected_heads(os.environ.get("TONE_AEAM_HEADS")),
+            batch_size=group_size,
+            target_text_span=boundaries.target_text,
+        )
+        with capture:
+            codes, _ = tts.model.generate(**generate_kwargs)
+    else:
+        codes, _ = tts.model.generate(**generate_kwargs)
+    reward_metadata = (
+        capture.finalize([int(generated.shape[0]) for generated in codes]) if capture else None
     )
 
     decode_codes = []
@@ -332,7 +434,7 @@ def generate_voice_clone_rollouts(
         cut = int(ref_len / max(total_len, 1) * wav.shape[0])
         wavs.append(wav[cut:])
 
-    return codes, wavs, sample_rate
+    return codes, wavs, sample_rate, reward_metadata
 
 
 def split_count(total: int, parts: int) -> list[tuple[int, int]]:
@@ -355,12 +457,14 @@ def generate_voice_clone_rollouts_parallel(
     sample: dict[str, Any],
     group_size: int,
     args,
-) -> tuple[list[torch.Tensor], list[np.ndarray], int]:
+) -> tuple[list[torch.Tensor], list[np.ndarray], int, list[dict[str, Any]] | None]:
     if len(rollout_models) == 1 or group_size == 1:
         return generate_voice_clone_rollouts(rollout_models[0], sample, group_size, args)
 
     chunks = split_count(group_size, len(rollout_models))
-    results: list[tuple[int, list[torch.Tensor], list[np.ndarray], int]] = []
+    results: list[
+        tuple[int, list[torch.Tensor], list[np.ndarray], int, list[dict[str, Any]] | None]
+    ] = []
     with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
         futures = {
             executor.submit(generate_voice_clone_rollouts, rollout_models[idx], sample, count, args): start
@@ -368,8 +472,8 @@ def generate_voice_clone_rollouts_parallel(
         }
         for future in as_completed(futures):
             start = futures[future]
-            codes, wavs, sample_rate = future.result()
-            results.append((start, codes, wavs, sample_rate))
+            codes, wavs, sample_rate, reward_metadata = future.result()
+            results.append((start, codes, wavs, sample_rate, reward_metadata))
 
     results.sort(key=lambda item: item[0])
     sample_rates = {item[3] for item in results}
@@ -378,10 +482,13 @@ def generate_voice_clone_rollouts_parallel(
 
     codes_all: list[torch.Tensor] = []
     wavs_all: list[np.ndarray] = []
-    for _, codes, wavs, _ in results:
+    metadata_all: list[dict[str, Any]] = []
+    for _, codes, wavs, _, reward_metadata in results:
         codes_all.extend(codes)
         wavs_all.extend(wavs)
-    return codes_all, wavs_all, results[0][3]
+        if reward_metadata is not None:
+            metadata_all.extend(reward_metadata)
+    return codes_all, wavs_all, results[0][3], metadata_all or None
 
 
 @torch.no_grad()
@@ -390,17 +497,19 @@ def generate_prompt_batch_rollouts_parallel(
     prompt_batch: list[dict[str, Any]],
     group_size: int,
     args,
-) -> list[tuple[int, list[torch.Tensor], list[np.ndarray], int]]:
+) -> list[tuple[int, list[torch.Tensor], list[np.ndarray], int, list[dict[str, Any]] | None]]:
     if len(prompt_batch) == 1:
-        codes, wavs, sample_rate = generate_voice_clone_rollouts_parallel(
+        codes, wavs, sample_rate, reward_metadata = generate_voice_clone_rollouts_parallel(
             rollout_models,
             prompt_batch[0],
             group_size,
             args,
         )
-        return [(0, codes, wavs, sample_rate)]
+        return [(0, codes, wavs, sample_rate, reward_metadata)]
 
-    results: list[tuple[int, list[torch.Tensor], list[np.ndarray], int]] = []
+    results: list[
+        tuple[int, list[torch.Tensor], list[np.ndarray], int, list[dict[str, Any]] | None]
+    ] = []
     workers = max(1, min(len(rollout_models), len(prompt_batch)))
     for wave_start in range(0, len(prompt_batch), workers):
         wave = prompt_batch[wave_start : wave_start + workers]
@@ -417,8 +526,8 @@ def generate_prompt_batch_rollouts_parallel(
             }
             for future in as_completed(futures):
                 sample_idx = futures[future]
-                codes, wavs, sample_rate = future.result()
-                results.append((sample_idx, codes, wavs, sample_rate))
+                codes, wavs, sample_rate, reward_metadata = future.result()
+                results.append((sample_idx, codes, wavs, sample_rate, reward_metadata))
 
     results.sort(key=lambda item: item[0])
     return results
@@ -468,21 +577,123 @@ def qwen3_tts_nll(model, batch: dict[str, torch.Tensor], sub_talker_loss_coef: f
         output_hidden_states=True,
     )
     codec_0_loss = F.cross_entropy(
-        outputs.logits[codec_loss_mask],
+        outputs.logits[codec_loss_mask].float(),
         codec_0_labels[:, 1:][codec_loss_mask],
     )
     hidden_states = outputs.hidden_states[0][-1]
-    talker_hidden_states = hidden_states[codec_mask[:, :-1]]
-    talker_codec_ids = codec_ids[codec_mask]
+    talker_hidden_states, talker_codec_ids = align_sub_talker_targets(hidden_states, codec_ids, codec_mask)
     sub_talker_logits, _ = model.talker.forward_sub_talker_finetune(talker_codec_ids, talker_hidden_states)
     sub_talker_labels = talker_codec_ids[:, 1:]
     sub_talker_loss = F.cross_entropy(
-        sub_talker_logits.reshape(-1, sub_talker_logits.size(-1)),
+        sub_talker_logits.reshape(-1, sub_talker_logits.size(-1)).float(),
         sub_talker_labels.reshape(-1),
         ignore_index=-100,
     )
     loss = codec_0_loss + sub_talker_loss_coef * sub_talker_loss
     return loss, codec_0_loss.detach(), sub_talker_loss.detach()
+
+
+def qwen3_tts_token_log_probs(
+    model,
+    batch: dict[str, torch.Tensor],
+    sub_talker_loss_coef: float = 0.3,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return one policy log-prob per generated codec action for a batch of one.
+
+    The action sequence contains codec-0 frame tokens plus its EOS token and all
+    15 autoregressive sub-talker codebook tokens. Token weights are normalized
+    within each branch, then the branches receive total weight 1:coef.
+    """
+    input_ids = batch["input_ids"]
+    codec_ids = batch["codec_ids"]
+    ref_mels = batch["ref_mels"]
+    text_embedding_mask = batch["text_embedding_mask"]
+    codec_embedding_mask = batch["codec_embedding_mask"]
+    attention_mask = batch["attention_mask"]
+    codec_0_labels = batch["codec_0_labels"]
+    codec_mask = batch["codec_mask"]
+
+    if input_ids.shape[0] != 1:
+        raise ValueError(f"token-level Qwen3-TTS policy scoring expects batch size 1, got {input_ids.shape[0]}")
+
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+    speaker_embedding = model.speaker_encoder(ref_mels.to(device).to(dtype)).detach()
+    input_text_ids = input_ids[:, :, 0]
+    input_codec_ids = input_ids[:, :, 1]
+
+    input_text_embedding = model.talker.text_projection(model.talker.model.text_embedding(input_text_ids))
+    input_text_embedding = input_text_embedding * text_embedding_mask
+    input_codec_embedding = model.talker.model.codec_embedding(input_codec_ids) * codec_embedding_mask
+    input_codec_embedding[:, 6, :] = speaker_embedding
+
+    input_embeddings = input_text_embedding + input_codec_embedding
+    for i in range(1, model.talker.config.num_code_groups):
+        codec_i_embedding = model.talker.code_predictor.get_input_embeddings()[i - 1](codec_ids[:, :, i])
+        codec_i_embedding = codec_i_embedding * codec_mask.unsqueeze(-1)
+        input_embeddings = input_embeddings + codec_i_embedding
+
+    codec_loss_mask = codec_0_labels[:, 1:].ne(-100)
+    outputs = model.talker(
+        inputs_embeds=input_embeddings[:, :-1, :],
+        attention_mask=attention_mask[:, :-1],
+        output_hidden_states=True,
+    )
+    codec_0_targets = codec_0_labels[:, 1:][codec_loss_mask]
+    codec_0_log_probs = -F.cross_entropy(
+        outputs.logits[codec_loss_mask].float(),
+        codec_0_targets,
+        reduction="none",
+    )
+
+    hidden_states = outputs.hidden_states[0][-1]
+    talker_hidden_states, talker_codec_ids = align_sub_talker_targets(hidden_states, codec_ids, codec_mask)
+    sub_talker_logits, _ = model.talker.forward_sub_talker_finetune(talker_codec_ids, talker_hidden_states)
+    sub_talker_targets = talker_codec_ids[:, 1:]
+    sub_valid_mask = sub_talker_targets.ne(-100)
+    sub_talker_log_probs = -F.cross_entropy(
+        sub_talker_logits[sub_valid_mask].float(),
+        sub_talker_targets[sub_valid_mask],
+        reduction="none",
+    )
+
+    token_log_probs = torch.cat((codec_0_log_probs, sub_talker_log_probs), dim=0)
+    if token_log_probs.numel() == 0:
+        raise ValueError("generated codec sequence contains no policy actions")
+    token_weights = codec_branch_token_weights(
+        codec_0_log_probs,
+        sub_talker_log_probs,
+        sub_talker_loss_coef,
+    )
+    return (
+        token_log_probs,
+        token_weights,
+        -codec_0_log_probs.mean().detach(),
+        -sub_talker_log_probs.mean().detach(),
+    )
+
+
+def codec_branch_token_weights(
+    codec_0_log_probs: torch.Tensor,
+    sub_talker_log_probs: torch.Tensor,
+    sub_talker_loss_coef: float,
+) -> torch.Tensor:
+    """Build per-token weights with fixed codec-0:sub-talker branch totals."""
+    if codec_0_log_probs.numel() == 0 or sub_talker_log_probs.numel() == 0:
+        raise ValueError("codec-0 and sub-talker branches must both contain policy actions")
+    if sub_talker_loss_coef < 0.0:
+        raise ValueError(f"sub_talker_loss_coef must be non-negative, got {sub_talker_loss_coef}")
+
+    branch_total = 1.0 + sub_talker_loss_coef
+    codec_0_weights = torch.full_like(
+        codec_0_log_probs,
+        1.0 / (branch_total * codec_0_log_probs.numel()),
+    )
+    sub_talker_weights = torch.full_like(
+        sub_talker_log_probs,
+        sub_talker_loss_coef / (branch_total * sub_talker_log_probs.numel()),
+    )
+    return torch.cat((codec_0_weights, sub_talker_weights), dim=0)
 
 
 def policy_loss_from_nll(
@@ -513,6 +724,138 @@ def policy_loss_from_nll(
     return loss, ratio.detach(), kl_approx.detach() if kl_approx is not None else None
 
 
+def policy_loss_from_token_log_probs(
+    log_probs: torch.Tensor,
+    advantage: torch.Tensor,
+    old_log_probs: torch.Tensor,
+    ref_log_probs: torch.Tensor | None,
+    args,
+    token_weights: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+    """Compute the GSPO-token objective from per-action policy log-probs.
+
+    This follows Eq. 17-18 of the GSPO paper: the detached, length-normalized
+    sequence importance ratio supplies the forward value while the token-level
+    log-probability term supplies each action's policy gradient.
+    """
+    if log_probs.ndim != 1 or old_log_probs.shape != log_probs.shape:
+        raise ValueError(
+            f"GSPO token log-probs must be matching vectors, got new={tuple(log_probs.shape)} "
+            f"old={tuple(old_log_probs.shape)}"
+        )
+
+    if token_weights is None:
+        normalized_weights = torch.full_like(log_probs, 1.0 / log_probs.numel())
+    else:
+        if token_weights.shape != log_probs.shape:
+            raise ValueError(
+                f"GSPO token weights must match log-probs, got {tuple(token_weights.shape)}"
+            )
+        if not torch.isfinite(token_weights).all() or torch.any(token_weights < 0.0):
+            raise ValueError("GSPO token weights must be finite and non-negative")
+        weight_sum = token_weights.sum()
+        if weight_sum.item() <= 0.0:
+            raise ValueError("GSPO token weights must have a positive sum")
+        normalized_weights = token_weights.to(dtype=log_probs.dtype, device=log_probs.device) / weight_sum
+
+    token_log_ratio = log_probs - old_log_probs.detach()
+    sequence_log_ratio = (token_log_ratio * normalized_weights).sum()
+    differentiable_log_ratio = sequence_log_ratio.detach() + log_probs - log_probs.detach()
+    differentiable_log_ratio = differentiable_log_ratio.clamp(args.ratio_clip_min, args.ratio_clip_max)
+    token_ratio = torch.exp(differentiable_log_ratio)
+
+    low = args.clip_ratio_low if args.clip_ratio_low is not None else args.clip_ratio
+    high = args.clip_ratio_high if args.clip_ratio_high is not None else args.clip_ratio
+    clipped_ratio = token_ratio.clamp(1.0 - low, 1.0 + high)
+    token_advantage = torch.as_tensor(advantage, dtype=log_probs.dtype, device=log_probs.device)
+    if token_advantage.ndim == 0:
+        token_advantage = token_advantage.expand_as(log_probs)
+    elif token_advantage.shape != log_probs.shape:
+        raise ValueError(
+            f"token advantages must be scalar or match log-probs, got {tuple(token_advantage.shape)}"
+        )
+    surrogate = torch.minimum(token_ratio * token_advantage, clipped_ratio * token_advantage)
+    loss = -(surrogate * normalized_weights).sum()
+
+    kl_approx = None
+    if ref_log_probs is not None and args.kl_coef > 0.0:
+        if ref_log_probs.shape != log_probs.shape:
+            raise ValueError(
+                f"reference token log-probs must match current log-probs, got {tuple(ref_log_probs.shape)}"
+            )
+        log_ref_over_policy = (ref_log_probs.detach() - log_probs).clamp(
+            args.ratio_clip_min, args.ratio_clip_max
+        )
+        token_kl = torch.exp(log_ref_over_policy) - log_ref_over_policy - 1.0
+        kl_approx = (token_kl * normalized_weights).sum()
+        loss = loss + args.kl_coef * kl_approx
+
+    sequence_ratio = torch.exp(sequence_log_ratio.detach().clamp(args.ratio_clip_min, args.ratio_clip_max))
+    return loss, sequence_ratio, kl_approx.detach() if kl_approx is not None else None
+
+
+def grpo_loss_from_token_log_probs(
+    log_probs: torch.Tensor,
+    advantage: torch.Tensor,
+    old_log_probs: torch.Tensor,
+    ref_log_probs: torch.Tensor | None,
+    args,
+    token_weights: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+    """Compute clipped per-action GRPO/PPO loss with optional local advantages."""
+    if log_probs.ndim != 1 or old_log_probs.shape != log_probs.shape:
+        raise ValueError(
+            f"token GRPO log-probs must be matching vectors, got new={tuple(log_probs.shape)} "
+            f"old={tuple(old_log_probs.shape)}"
+        )
+    if token_weights is None:
+        normalized_weights = torch.full_like(log_probs, 1.0 / log_probs.numel())
+    else:
+        if token_weights.shape != log_probs.shape:
+            raise ValueError("token GRPO weights must match log-probs")
+        normalized_weights = token_weights.to(dtype=log_probs.dtype, device=log_probs.device)
+        normalized_weights = normalized_weights / normalized_weights.sum()
+
+    token_advantage = torch.as_tensor(advantage, dtype=log_probs.dtype, device=log_probs.device)
+    if token_advantage.ndim == 0:
+        token_advantage = token_advantage.expand_as(log_probs)
+    elif token_advantage.shape != log_probs.shape:
+        raise ValueError(
+            f"token advantages must be scalar or match log-probs, got {tuple(token_advantage.shape)}"
+        )
+
+    log_ratio = (log_probs - old_log_probs.detach()).clamp(
+        args.ratio_clip_min, args.ratio_clip_max
+    )
+    ratio = torch.exp(log_ratio)
+    low = args.clip_ratio_low if args.clip_ratio_low is not None else args.clip_ratio
+    high = args.clip_ratio_high if args.clip_ratio_high is not None else args.clip_ratio
+    clipped_ratio = ratio.clamp(1.0 - low, 1.0 + high)
+    surrogate = torch.minimum(ratio * token_advantage, clipped_ratio * token_advantage)
+    loss = -(surrogate * normalized_weights).sum()
+
+    kl_approx = None
+    if ref_log_probs is not None and args.kl_coef > 0.0:
+        if ref_log_probs.shape != log_probs.shape:
+            raise ValueError("reference token log-probs must match current log-probs")
+        log_ref_over_policy = (ref_log_probs.detach() - log_probs).clamp(
+            args.ratio_clip_min, args.ratio_clip_max
+        )
+        token_kl = torch.exp(log_ref_over_policy) - log_ref_over_policy - 1.0
+        kl_approx = (token_kl * normalized_weights).sum()
+        loss = loss + args.kl_coef * kl_approx
+
+    mean_ratio = (ratio.detach() * normalized_weights).sum()
+    return loss, mean_ratio, kl_approx.detach() if kl_approx is not None else None
+
+
+def split_policy_minibatches(items: list[Any], count: int) -> list[list[Any]]:
+    """Deterministically shard policy items into a fixed number of minibatches."""
+    if count <= 0:
+        raise ValueError(f"policy_minibatches must be positive, got {count}")
+    return [items[index::count] for index in range(count)]
+
+
 def group_advantages(rewards: list[float], eps: float) -> torch.Tensor:
     values = torch.tensor(rewards, dtype=torch.float32)
     if values.numel() <= 1:
@@ -521,6 +864,43 @@ def group_advantages(rewards: list[float], eps: float) -> torch.Tensor:
     if float(std) < eps:
         return torch.zeros_like(values)
     return (values - values.mean()) / (std + eps)
+
+
+def temporal_action_advantages(
+    reward_results: list[dict[str, Any]],
+    sequence_advantages: torch.Tensor,
+    codes_list: list[torch.Tensor],
+    local_weight: float,
+) -> list[float | list[float]]:
+    """Expand frame credit to codec-0/EOS and autoregressive sub-talker actions."""
+    if len(reward_results) != len(codes_list) or len(reward_results) != sequence_advantages.numel():
+        raise ValueError("temporal advantage inputs must contain one item per rollout")
+    outputs: list[float | list[float]] = []
+    for result, sequence_advantage, codes in zip(reward_results, sequence_advantages, codes_list):
+        frame_rewards = result.get("frame_rewards")
+        scalar = float(sequence_advantage)
+        if frame_rewards is None:
+            outputs.append(scalar)
+            continue
+        if codes.ndim != 2 or codes.shape[1] < 2:
+            raise ValueError(f"expected [frames, codebooks] codec tensor, got {tuple(codes.shape)}")
+        frame_count = int(codes.shape[0])
+        if len(frame_rewards) != frame_count + 1:
+            raise ValueError(
+                f"frame reward count must be frames+EOS ({frame_count + 1}), got {len(frame_rewards)}"
+            )
+        # Local credit redistributes a group-relative advantage without creating
+        # an absolute policy gradient when every rollout in the group ties.
+        codec_advantages = [
+            scalar + local_weight * abs(scalar) * float(value) for value in frame_rewards
+        ]
+        sub_talker_advantages = [
+            value
+            for value in codec_advantages[:-1]
+            for _ in range(int(codes.shape[1]) - 1)
+        ]
+        outputs.append(codec_advantages + sub_talker_advantages)
+    return outputs
 
 
 def remove_model_files(output_dir: str):
@@ -588,6 +968,12 @@ def main():
         raise ValueError("--policy_epochs must be >= 1")
     if args.kl_coef < 0.0:
         raise ValueError("--kl_coef must be >= 0")
+    if args.sub_talker_loss_coef < 0.0:
+        raise ValueError("--sub_talker_loss_coef must be >= 0")
+    if args.temporal_token_rewards and args.algorithm != "grpo":
+        raise ValueError("--temporal_token_rewards currently requires --algorithm grpo")
+    if args.temporal_reward_weight < 0.0:
+        raise ValueError("--temporal_reward_weight must be >= 0")
 
     local_model_dir = resolve_local_model_dir(args.model_path)
     device = torch.device(args.device if torch.cuda.is_available() or not args.device.startswith("cuda") else "cpu")
@@ -648,6 +1034,8 @@ def main():
                 "group_size": args.group_size,
                 "algorithm": args.algorithm,
                 "policy_epochs": args.policy_epochs,
+                "policy_minibatches": args.policy_minibatches,
+                "sub_talker_loss_coef": args.sub_talker_loss_coef,
                 "num_epochs": args.num_epochs,
                 "max_steps": args.max_steps,
                 "steps_per_epoch": steps_per_epoch,
@@ -697,66 +1085,123 @@ def main():
 
             train_start_time = time.perf_counter()
             policy_items = []
-            for sample_idx, codes_list, wavs, sample_rate in rollout_results:
+            for sample_idx, codes_list, wavs, sample_rate, reward_metadata in rollout_results:
                 sample = prompt_batch[sample_idx]
-                rewards = call_rewards(
+                reward_results = call_reward_results(
                     reward_fn,
                     sample=sample,
                     wavs=wavs,
                     sample_rate=sample_rate,
                     codes_list=codes_list,
+                    reward_metadata=reward_metadata,
                 )
+                rewards = [float(result["score"]) for result in reward_results]
                 advantages = group_advantages(rewards, args.advantage_eps).to(device)
                 if torch.count_nonzero(advantages).item() == 0:
                     zero_advantage_groups += 1
                 step_rewards.extend(rewards)
                 step_advantages.extend(float(value) for value in advantages.detach().cpu())
 
+                rollout_advantages = (
+                    temporal_action_advantages(
+                        reward_results,
+                        advantages.detach().cpu(),
+                        codes_list,
+                        args.temporal_reward_weight,
+                    )
+                    if args.temporal_token_rewards
+                    else [float(value) for value in advantages.detach().cpu()]
+                )
                 for rollout_idx, codes in enumerate(codes_list):
                     train_batch = build_training_batch(sample, codes, tts.processor, config, device)
                     tts.model.eval()
                     with torch.no_grad():
-                        old_nll, _, _ = qwen3_tts_nll(
-                            tts.model,
-                            train_batch,
-                            sub_talker_loss_coef=args.sub_talker_loss_coef,
-                        )
-                        ref_nll = None
-                        if ref_model is not None:
-                            ref_nll, _, _ = qwen3_tts_nll(
-                                ref_model.model,
+                        if args.algorithm == "gspo" or args.temporal_token_rewards:
+                            old_policy_values, _, _, _ = qwen3_tts_token_log_probs(
+                                tts.model,
                                 train_batch,
                                 sub_talker_loss_coef=args.sub_talker_loss_coef,
                             )
-                    policy_items.append((train_batch, advantages[rollout_idx], old_nll, ref_nll))
+                            ref_policy_values = None
+                            if ref_model is not None:
+                                ref_policy_values, _, _, _ = qwen3_tts_token_log_probs(
+                                    ref_model.model,
+                                    train_batch,
+                                    sub_talker_loss_coef=args.sub_talker_loss_coef,
+                                )
+                        else:
+                            old_policy_values, _, _ = qwen3_tts_nll(
+                                tts.model,
+                                train_batch,
+                                sub_talker_loss_coef=args.sub_talker_loss_coef,
+                            )
+                            ref_policy_values = None
+                            if ref_model is not None:
+                                ref_policy_values, _, _ = qwen3_tts_nll(
+                                    ref_model.model,
+                                    train_batch,
+                                    sub_talker_loss_coef=args.sub_talker_loss_coef,
+                                )
+                    policy_items.append(
+                        (
+                            train_batch,
+                            torch.as_tensor(rollout_advantages[rollout_idx], device=device),
+                            old_policy_values,
+                            ref_policy_values,
+                        )
+                    )
 
-            loss_scale = float(max(len(policy_items), 1))
+            policy_minibatches = split_policy_minibatches(policy_items, args.policy_minibatches)
             for _ in range(args.policy_epochs):
-                optimizer.zero_grad(set_to_none=True)
-                tts.model.train()
-                for train_batch, advantage, old_nll, ref_nll in policy_items:
-                    nll, codec_loss, sub_loss = qwen3_tts_nll(
-                        tts.model,
-                        train_batch,
-                        sub_talker_loss_coef=args.sub_talker_loss_coef,
-                    )
-                    raw_policy_loss, ratio, kl_val = policy_loss_from_nll(
-                        nll, advantage, old_nll, ref_nll, args
-                    )
-                    loss = raw_policy_loss / loss_scale
-                    loss.backward()
-                    step_losses.append(float(loss.detach().cpu()))
-                    step_codec_losses.append(float(codec_loss.cpu()))
-                    step_sub_losses.append(float(sub_loss.cpu()))
-                    step_ratios.append(float(ratio.cpu()))
-                    if kl_val is not None:
-                        step_kls.append(float(kl_val.cpu()))
+                for policy_minibatch in policy_minibatches:
+                    if not policy_minibatch:
+                        continue
+                    optimizer.zero_grad(set_to_none=True)
+                    tts.model.train()
+                    loss_scale = float(len(policy_minibatch))
+                    for train_batch, advantage, old_policy_values, ref_policy_values in policy_minibatch:
+                        if args.algorithm == "gspo" or args.temporal_token_rewards:
+                            policy_values, token_weights, codec_loss, sub_loss = qwen3_tts_token_log_probs(
+                                tts.model,
+                                train_batch,
+                                sub_talker_loss_coef=args.sub_talker_loss_coef,
+                            )
+                            loss_fn = (
+                                policy_loss_from_token_log_probs
+                                if args.algorithm == "gspo"
+                                else grpo_loss_from_token_log_probs
+                            )
+                            raw_policy_loss, ratio, kl_val = loss_fn(
+                                policy_values, advantage, old_policy_values, ref_policy_values, args,
+                                token_weights=token_weights,
+                            )
+                        else:
+                            policy_values, codec_loss, sub_loss = qwen3_tts_nll(
+                                tts.model,
+                                train_batch,
+                                sub_talker_loss_coef=args.sub_talker_loss_coef,
+                            )
+                            raw_policy_loss, ratio, kl_val = policy_loss_from_nll(
+                                policy_values,
+                                advantage,
+                                old_policy_values,
+                                ref_policy_values,
+                                args,
+                            )
+                        loss = raw_policy_loss / loss_scale
+                        loss.backward()
+                        step_losses.append(float(loss.detach().cpu()))
+                        step_codec_losses.append(float(codec_loss.cpu()))
+                        step_sub_losses.append(float(sub_loss.cpu()))
+                        step_ratios.append(float(ratio.cpu()))
+                        if kl_val is not None:
+                            step_kls.append(float(kl_val.cpu()))
 
-                grad_norm = torch.nn.utils.clip_grad_norm_(tts.model.parameters(), args.max_grad_norm)
-                optimizer.step()
-                step_grad_norms.append(
-                    float(grad_norm.detach().cpu()) if torch.is_tensor(grad_norm) else float(grad_norm)
-                )
+                    grad_norm = torch.nn.utils.clip_grad_norm_(tts.model.parameters(), args.max_grad_norm)
+                    optimizer.step()
+                    step_grad_norms.append(
+                        float(grad_norm.detach().cpu()) if torch.is_tensor(grad_norm) else float(grad_norm)
+                    )
             sync_rollout_models(tts, rollout_models)
             train_seconds = time.perf_counter() - train_start_time
 

@@ -63,6 +63,7 @@ from verl.utils.fsdp_utils import (
 )
 from verl.utils.model import convert_weight_keys, extract_multi_modal_inputs
 from verl.utils.py_functional import convert_to_regular_types
+from verl.utils.qwen3_tts import align_sub_talker_targets
 from verl.utils.torch_functional import logprobs_from_logits
 from verl.utils.ulysses import (
     gather_outputs_and_unpad,
@@ -120,18 +121,17 @@ def _qwen3_tts_finetune_forward(
         output_hidden_states=True,
     )
     codec_0_loss = F.cross_entropy(
-        outputs.logits[codec_loss_mask],
+        outputs.logits[codec_loss_mask].float(),
         codec_0_labels[:, 1:][codec_loss_mask],
     )
 
     hidden_states = outputs.hidden_states[0][-1]
-    talker_hidden_states = hidden_states[codec_mask[:, :-1]]
-    talker_codec_ids = codec_ids[codec_mask]
+    talker_hidden_states, talker_codec_ids = align_sub_talker_targets(hidden_states, codec_ids, codec_mask)
 
     sub_talker_logits, _ = self.talker.forward_sub_talker_finetune(talker_codec_ids, talker_hidden_states)
     sub_talker_labels = talker_codec_ids[:, 1:]
     sub_talker_loss = F.cross_entropy(
-        sub_talker_logits.reshape(-1, sub_talker_logits.size(-1)),
+        sub_talker_logits.reshape(-1, sub_talker_logits.size(-1)).float(),
         sub_talker_labels.reshape(-1),
         ignore_index=-100,
     )

@@ -1,0 +1,13 @@
+{
+  "seed": 20260729,
+  "samples": 4502,
+  "hard_samples": 4000,
+  "ordinary_samples": 502,
+  "ordinary_fraction": 0.11150599733451799,
+  "hard_input": "/opt/data/private/jsj/zh_hardcase_augmented_x10.grpo.jsonl",
+  "hard_sha256": "35f81c6068522e528ddffb95a4a1919299f89b03f77ceaa657db4beca41858cd",
+  "ordinary_input": "/opt/data/private/jsj/Qwen3-TTS-main/data/minds14_qwen3tts_all/all_grpo.jsonl",
+  "ordinary_sha256": "1791932588a4848bc546999e4663db361b082b1da1a9db1fb49c6c82fb1e8234",
+  "output": "/opt/data/private/jsj/qwen3tts_verl_v2/data/alignment_train_hard4000_ordinary502_seed20260729.jsonl",
+  "output_sha256": "15efeca17b5787b10ffe5b6693e02050e55b425cbc1c96306412a28256b190c4"
+}

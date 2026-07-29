@@ -50,8 +50,7 @@ def _patch_sft_12hz(repo: Path) -> bool:
     )
     changed = changed or did_change
 
-    source, did_change = _replace_once(
-        source,
+    original_codec_loss = (
         "                outputs = model.talker(\n"
         "                    inputs_embeds=input_embeddings[:, :-1, :],\n"
         "                    attention_mask=attention_mask[:, :-1],\n"
@@ -59,7 +58,9 @@ def _patch_sft_12hz(repo: Path) -> bool:
         "                    output_hidden_states=True\n"
         "                )\n"
         "\n"
-        "                hidden_states = outputs.hidden_states[0][-1]\n",
+        "                hidden_states = outputs.hidden_states[0][-1]\n"
+    )
+    legacy_codec_loss = (
         "                outputs = model.talker(\n"
         "                    inputs_embeds=input_embeddings[:, :-1, :],\n"
         "                    attention_mask=attention_mask[:, :-1],\n"
@@ -71,9 +72,40 @@ def _patch_sft_12hz(repo: Path) -> bool:
         "                    codec_0_labels[:, 1:][codec_loss_mask],\n"
         "                )\n"
         "\n"
-        "                hidden_states = outputs.hidden_states[0][-1]\n",
+        "                hidden_states = outputs.hidden_states[0][-1]\n"
+    )
+    fp32_codec_loss = (
+        "                outputs = model.talker(\n"
+        "                    inputs_embeds=input_embeddings[:, :-1, :],\n"
+        "                    attention_mask=attention_mask[:, :-1],\n"
+        "                    output_hidden_states=True\n"
+        "                )\n"
+        "                codec_loss_mask = codec_0_labels[:, 1:].ne(-100)\n"
+        "                codec_0_loss = F.cross_entropy(\n"
+        "                    outputs.logits[codec_loss_mask].float(),\n"
+        "                    codec_0_labels[:, 1:][codec_loss_mask],\n"
+        "                )\n"
+        "\n"
+        "                hidden_states = outputs.hidden_states[0][-1]\n"
+    )
+    if fp32_codec_loss not in source:
+        if original_codec_loss in source:
+            source = source.replace(original_codec_loss, fp32_codec_loss, 1)
+        elif legacy_codec_loss in source:
+            source = source.replace(legacy_codec_loss, fp32_codec_loss, 1)
+        else:
+            raise SystemExit(f"{path}: could not find expected block for codec-0 explicit CE")
+        changed = True
+
+    source, did_change = _replace_once(
+        source,
+        "                talker_hidden_states = hidden_states[codec_mask[:, :-1]]\n"
+        "                talker_codec_ids = codec_ids[codec_mask]\n",
+        "                target_codec_mask = codec_mask[:, 1:]\n"
+        "                talker_hidden_states = hidden_states[target_codec_mask]\n"
+        "                talker_codec_ids = codec_ids[:, 1:][target_codec_mask]\n",
         path,
-        "codec-0 explicit CE",
+        "sub-talker hidden-state alignment",
     )
     changed = changed or did_change
 
@@ -117,7 +149,7 @@ def _patch_modeling(repo: Path) -> bool:
         "            else:\n"
         "                loss = logits.sum() * 0.0\n"
     )
-    user_loss = (
+    legacy_user_loss = (
         "        loss = None\n"
         "        if labels is not None:\n"
         "            loss = F.cross_entropy(\n"
@@ -126,12 +158,18 @@ def _patch_modeling(repo: Path) -> bool:
         "                ignore_index=-100,\n"
         "            )\n"
     )
-    if user_loss in segment:
+    fp32_user_loss = legacy_user_loss.replace(
+        "                logits.reshape(-1, self.config.vocab_size),\n",
+        "                logits.reshape(-1, self.config.vocab_size).float(),\n",
+    )
+    if fp32_user_loss in segment:
         return False
-    if original_loss in segment:
-        patched_segment = segment.replace(original_loss, user_loss, 1)
+    if legacy_user_loss in segment:
+        patched_segment = segment.replace(legacy_user_loss, fp32_user_loss, 1)
+    elif original_loss in segment:
+        patched_segment = segment.replace(original_loss, fp32_user_loss, 1)
     elif masked_loss in segment:
-        patched_segment = segment.replace(masked_loss, user_loss, 1)
+        patched_segment = segment.replace(masked_loss, fp32_user_loss, 1)
     else:
         raise SystemExit(f"{path}: could not find code predictor loss block")
 

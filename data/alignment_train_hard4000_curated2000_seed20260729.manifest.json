@@ -1,0 +1,21 @@
+{
+  "seed": 20260729,
+  "samples": 6000,
+  "hard_samples": 4000,
+  "curated_samples": 2000,
+  "curated_fraction": 0.3333333333333333,
+  "curated_categories": {
+    "broadcast": 500,
+    "casual_chat": 1000,
+    "classical_poetry": 500
+  },
+  "reference_audio": "/opt/data/private/jsj/Qwen3-TTS-main/data/minds14_qwen3tts/wavs/zh-CN/ref.wav",
+  "reference_audio_sha256": "2fd17cd36d41d43f538f29fade1df11f7530ed49f4b261927942445d284d3b37",
+  "reference_mode": "speaker embedding only; ref_text intentionally absent",
+  "hard_input": "/opt/data/private/jsj/zh_hardcase_augmented_x10.grpo.jsonl",
+  "hard_sha256": "35f81c6068522e528ddffb95a4a1919299f89b03f77ceaa657db4beca41858cd",
+  "curated_input": "/opt/data/private/jsj/zh_poetry_broadcast_chat_2000.grpo.jsonl",
+  "curated_sha256": "0f0193e330706bde45700ff64a9119ff9750f74bed1a99510c137ecb47709dfd",
+  "output": "/opt/data/private/jsj/qwen3tts_verl_v2/data/alignment_train_hard4000_curated2000_seed20260729.jsonl",
+  "output_sha256": "914a76451dcc35bc118abb0d66fa2a476a538ff555863c6b33e45aeb187b37b7"
+}

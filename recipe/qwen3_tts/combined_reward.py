@@ -51,13 +51,15 @@ def _wer_sim_components(
     valid_wavs: list[np.ndarray | None],
     sample_rate: int,
     use_wer: bool,
+    use_pinyin: bool,
     use_sim: bool,
-) -> tuple[list[float], list[float]]:
+) -> tuple[list[float], list[float], list[float]]:
     wer_scores = [0.0] * len(valid_wavs)
+    pinyin_scores = [0.0] * len(valid_wavs)
     sim_scores = [0.0] * len(valid_wavs)
 
-    if not use_wer and not use_sim:
-        return wer_scores, sim_scores
+    if not use_wer and not use_pinyin and not use_sim:
+        return wer_scores, pinyin_scores, sim_scores
 
     ref_audio = sample.get("ref_audio")
     if use_sim and not ref_audio:
@@ -68,7 +70,7 @@ def _wer_sim_components(
     concrete_wavs = [wav for wav in valid_wavs if wav is not None]
 
     hyp_texts: list[str] = []
-    if use_wer and concrete_wavs:
+    if (use_wer or use_pinyin) and concrete_wavs:
         hyp_texts = wer_sim_reward._transcribe_many(concrete_wavs, sample_rate, language=language)
 
     ref_emb = None
@@ -82,9 +84,15 @@ def _wer_sim_components(
             sim_scores[idx] = -1.0
             continue
 
-        if use_wer:
+        # Pinyin scoring already paid the ASR cost, so retain the character
+        # score in diagnostics even when its reward weight is zero.
+        if use_wer or use_pinyin:
             hyp_text = hyp_texts[valid_cursor] if valid_cursor < len(hyp_texts) else ""
             wer_scores[idx] = wer_sim_reward._wer_score(target_text, hyp_text) if hyp_text else 0.0
+
+        if use_pinyin:
+            hyp_text = hyp_texts[valid_cursor] if valid_cursor < len(hyp_texts) else ""
+            pinyin_scores[idx] = wer_sim_reward._pinyin_score(target_text, hyp_text) if hyp_text else 0.0
 
         if use_sim and ref_emb is not None:
             gen_emb = wer_sim_reward._mfcc_embedding(wav, sample_rate)
@@ -92,12 +100,13 @@ def _wer_sim_components(
 
         valid_cursor += 1
 
-    return wer_scores, sim_scores
+    return wer_scores, pinyin_scores, sim_scores
 
 
 def _maybe_log_components(
     totals: list[float],
     wer_scores: list[float],
+    pinyin_scores: list[float],
     sim_scores: list[float],
     judge_scores: list[float],
     duration_scores: list[float],
@@ -113,6 +122,7 @@ def _maybe_log_components(
         "[combined_reward] "
         f"total={mean(totals):.4f} "
         f"wer={mean(wer_scores):.4f} "
+        f"pinyin={mean(pinyin_scores):.4f} "
         f"sim={mean(sim_scores):.4f} "
         f"judge={mean(judge_scores):.4f} "
         f"duration={mean(duration_scores):.4f} "
@@ -134,6 +144,7 @@ def compute_scores(sample, wavs, sample_rate, audio_codes_list) -> list[float]:
 
     weights = {
         "wer": _env_float("REWARD_WER_WEIGHT", "0.3"),
+        "pinyin": _env_float("REWARD_PINYIN_WEIGHT", "0.0"),
         "sim": _env_float("REWARD_SIM_WEIGHT", "0.2"),
         "judge": _env_float("REWARD_JUDGE_WEIGHT", "0.5"),
         "duration": _env_float("REWARD_DURATION_WEIGHT", "0.0"),
@@ -145,11 +156,12 @@ def compute_scores(sample, wavs, sample_rate, audio_codes_list) -> list[float]:
     invalid_value = _env_float("REWARD_INVALID_VALUE", "-1.0")
     valid_wavs = [_valid_wav(sample, wav, sample_rate) for wav in wavs]
 
-    wer_scores, sim_scores = _wer_sim_components(
+    wer_scores, pinyin_scores, sim_scores = _wer_sim_components(
         sample,
         valid_wavs,
         sample_rate,
         use_wer=_is_enabled(weights["wer"]),
+        use_pinyin=_is_enabled(weights["pinyin"]),
         use_sim=_is_enabled(weights["sim"]),
     )
 
@@ -176,11 +188,12 @@ def compute_scores(sample, wavs, sample_rate, audio_codes_list) -> list[float]:
 
         total = (
             weights["wer"] * wer_scores[idx]
+            + weights["pinyin"] * pinyin_scores[idx]
             + weights["sim"] * sim_scores[idx]
             + weights["judge"] * judge_scores[idx]
             + weights["duration"] * duration_scores[idx]
         ) / total_weight
         totals.append(float(total))
 
-    _maybe_log_components(totals, wer_scores, sim_scores, judge_scores, duration_scores, weights)
+    _maybe_log_components(totals, wer_scores, pinyin_scores, sim_scores, judge_scores, duration_scores, weights)
     return totals

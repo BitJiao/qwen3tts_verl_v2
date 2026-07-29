@@ -82,10 +82,11 @@ def _resolve_path(path: str | None, base_dir: Path | None) -> str | None:
 
 def _language_from_text_or_arg(text: str, language: str | None) -> str:
     if language and language != "auto_from_text":
-        return language
+        aliases = {"zh": "Chinese", "en": "English", "auto": "Auto"}
+        return aliases.get(language.lower(), language)
     if any("\u4e00" <= ch <= "\u9fff" for ch in text):
-        return "zh"
-    return "en"
+        return "Chinese"
+    return "English"
 
 
 def _staging_dir() -> Path:
@@ -227,13 +228,13 @@ def _generate_worker(
     samples: list[SeedTTSSample],
     args_dict: dict[str, Any],
 ) -> dict[str, Any]:
-    os.environ["CUDA_VISIBLE_DEVICES"] = args_dict["visible_devices"][rank]
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     os.environ.setdefault("MKL_NUM_THREADS", "1")
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
-    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    device_id = args_dict["visible_devices"][rank]
+    device = f"cuda:{device_id}" if torch.cuda.is_available() and device_id else "cpu"
     dtype = torch_dtype(args_dict["dtype"])
     random.seed(args_dict["seed"] + rank)
     np.random.seed(args_dict["seed"] + rank)
@@ -434,7 +435,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--subtalker_top_p", type=float, default=1.0)
     parser.add_argument("--do_sample", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--non_streaming_mode", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument("--x_vector_only_mode", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument(
+        "--x_vector_only_mode",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Use only the speaker embedding. Disabled by default because Seed-TTS metadata includes ref_text for ICL.",
+    )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--disable_tqdm", action="store_true")
     parser.add_argument("--overwrite", action="store_true", help="Remove an existing non-empty output_dir before generation.")

@@ -12,7 +12,10 @@ This recipe is the only project-specific part of this verl fork.
 - `speechjudge_server.py`: local HTTP server for SpeechJudge-GRM.
 - `export_custom_voice.py`: FSDP checkpoint export.
 - `seedtts_eval.py`: SeedTTS-format Qwen3-TTS generation and manifest export.
+- `seedtts_metrics.py`: official ASR WER/CER plus pinyin and ASR-floor diagnostics.
+- `seedtts_sim.py`: official fine-tuned WavLM-large speaker similarity.
 - `run_qwen3_tts_seedtts_eval_g8.sh`: shell wrapper for multi-GPU SeedTTS eval.
+- `run_seedtts_benchmark.sh`: end-to-end generation and objective scoring.
 
 ## Environment
 
@@ -161,27 +164,55 @@ bash recipe/qwen3_tts/run_qwen3_tts_ppo_all_g8_eager.sh
 bash recipe/qwen3_tts/run_qwen3_tts_gspo_all_g8_eager.sh
 ```
 
+The GSPO wrapper uses the paper's GSPO-token objective. It scores every
+generated codec action (codec-0, codec EOS, and all 15 autoregressive
+sub-talker codes), computes a length-normalized sequence importance ratio,
+and supplies token-level policy gradients. Its defaults are four policy
+minibatches, `CLIP_RATIO_LOW=0.0003`, `CLIP_RATIO_HIGH=0.0004`, and
+`KL_COEF=0.0`. With the current sequence-level speech reward, GSPO-token and
+sequence GSPO have equivalent gradients; the token form also accepts future
+per-token advantages.
+
 ## SeedTTS Eval
 
-Generate SeedTTS-format audio on all visible GPUs:
+Download all five evaluation splits, the official evaluation source, and the
+official WavLM checkpoints:
+
+```bash
+BASE_PYTHON=/path/to/qwen3tts/python bash scripts/setup_seedtts_eval.sh
+```
+
+Run Mandarin generation and the official objective metrics:
 
 ```bash
 MODEL_PATH="${MODEL_PATH}" \
 QWEN3_TTS_REPO="${QWEN3_TTS_REPO}" \
-INPUT_JSONL=data/smoke/seedtts_meta.lst \
-OUTPUT_DIR=results/qwen3_tts_seedtts \
+PYTHON=/path/to/qwen3tts/python \
+EVAL_PYTHON=.seedtts-eval-venv/bin/python \
+SUBSET=zh/meta.lst \
+OUTPUT_DIR=results/seedtts_zh \
 DEVICES=auto \
 OVERWRITE=1 \
-bash recipe/qwen3_tts/run_qwen3_tts_seedtts_eval_g8.sh
+bash recipe/qwen3_tts/run_seedtts_benchmark.sh
 ```
 
-The script accepts official SeedTTS `meta.lst` rows
+Use `SUBSET=zh/hardcase.lst` for the 400 Mandarin hard cases. Set
+`STAGE=generate` or `STAGE=score` to run only one phase, `MAX_SAMPLES=10` for a
+smoke test, and `RUN_SIM=0` to skip the slower WavLM metric.
+
+The generation script accepts official SeedTTS `meta.lst` rows
 `filename|prompt_text|prompt_wav|target_text|ground_truth_wav` and JSONL rows
 with `sample_id`, `ref_text`, `ref_audio`/`ref_audio_path`, and
 `text`/`target_text`. It writes generated wavs to `OUTPUT_DIR/wav_res` and
 produces `manifest.jsonl`, `summary.json`, `meta.lst`, `wav_res_ref_text`, and
-`wav_res_ref_text.txt`. Use `--devices 0,1,2,3,4,5,6,7` to force 8 GPUs. Set
-`OVERWRITE=1` only when replacing an existing output directory is intended.
+`wav_res_ref_text.txt`. Full ICL voice cloning is the default; pass
+`--x_vector_only_mode` only for an intentional x-vector ablation.
+
+Objective results are written under `OUTPUT_DIR/metrics`. For Mandarin, the
+ASR output includes official-style mean utterance CER, corpus CER, pinyin CER,
+homophone substitutions, and Paraformer CER on the ground-truth recordings.
+The latter measures the ASR floor instead of attributing every recognition
+error to TTS.
 
 ## Rewards
 
@@ -195,14 +226,109 @@ Weights:
 
 ```text
 REWARD_WER_WEIGHT=0.3
+REWARD_PINYIN_WEIGHT=0.0
 REWARD_SIM_WEIGHT=0.2
 REWARD_JUDGE_WEIGHT=0.5
 REWARD_DURATION_WEIGHT=0.0
 ```
 
 Set `COMBINED_REWARD_LOG_COMPONENTS=1` to print reward component means.
+For Mandarin training, `REWARD_PINYIN_WEIGHT` scores pronunciation using full
+pinyin candidates, while still penalizing deletions and insertions. The
+hardcase Qwen3-ASR launcher uses pinyin accuracy instead of character accuracy
+by default (`REWARD_WER_WEIGHT=0.0`, `REWARD_PINYIN_WEIGHT=1.0`). Set both to
+`1.0` for an equal character/pronunciation mixture.
 
 SpeechJudge runs in a separate environment; see `SPEECHJUDGE_SETUP.md`.
+
+### Tone3 structured and alignment reward
+
+`recipe.qwen3_tts.tone_per_reward:compute_score` supports the training-safe
+structured baseline below. It reuses one Qwen3-ASR transcript for Tone3 S/D/I
+and the optional reset detector.
+
+```bash
+REWARD_FN=recipe.qwen3_tts.tone_per_reward:compute_score \
+REWARD_ASR_BACKEND=qwen3_asr \
+TONE_REWARD_MODE=structured \
+TONE_DELETION_WEIGHT=1.5 \
+TONE_INSERTION_WEIGHT=1.5 \
+TONE_DURATION_WEIGHT=0.1 \
+TONE_DURATION_TOLERANCE=0.2 \
+TONE_REPEAT_WEIGHT=0.0 \
+bash scripts/run_zh_hardcase_qwen3asr_grpo.sh --seed 1
+```
+
+Keep `TONE_REPEAT_WEIGHT=0.0` for the S/D/I baseline. After validating the
+segmental reset detector on manually labelled repetition and ordinary
+insertion samples, set a dev-selected positive weight to enable the repetition
+term. Detector controls are `TONE_RESET_PENALTY` (default `1.25`),
+`TONE_RESET_MIN_GAIN` (default `0.5`), `TONE_RESET_MIN_MATCHES` (default `2`),
+and `TONE_MAX_RESETS` (default `2`). The reset gain is normalized by reference
+length. These values must be selected on dev and frozen before test evaluation.
+
+Do not compute repetition as backward motion in a standard Levenshtein/DTW
+path. That path is monotonic by construction, making such a term identically
+zero. `alignment_reward.py` therefore combines ordinary S/D/I with the
+explicit paid backward-reset hypothesis from `segmental_alignment.py`.
+
+### Temporal coverage GRPO
+
+`temporal_coverage_reward.py` keeps the Structured sequence score, but adds
+time-local credit assignment. Qwen3-ASR first transcribes each on-policy
+waveform without target-text conditioning. Qwen3-ForcedAligner then aligns
+that ASR hypothesis to the same waveform. Tone3 M/S/D/I events are mapped to
+the generated 12 Hz codec frames; deletions are charged at the neighboring
+frame boundary and completion or missing coverage is charged to codec-0 EOS.
+
+The actor advantage for action `t` is
+`A_t = A_group + temporal_weight * abs(A_group) * local_reward_t`. Therefore a
+group tie still produces zero gradient. Codec-0 receives one value per frame
+plus EOS, while each frame value is copied to its 15 sub-talker actions.
+
+```bash
+PYTHONPATH=/opt/data/private/jsj/envs/qwen3asr_overlay:. \
+CUDA_VISIBLE_DEVICES=2 \
+REWARD_ASR_BACKEND=qwen3_asr \
+ASR_MODEL_PATH=/opt/data/private/jsj/Qwen3-ASR-1.7B \
+ASR_FORCED_ALIGNER_PATH=/opt/data/private/jsj/Qwen3-ForcedAligner-0.6B \
+ASR_FORCED_ALIGNER_DEVICE=cpu \
+TONE_POSTERIOR_TIE_WEIGHT=0 \
+python scripts/validate_temporal_coverage_real_audio.py
+
+bash recipe/qwen3_tts/run_temporal_coverage_grpo.sh
+```
+
+The launcher derives the output and log names from temporal weight, learning
+rate, group size, prompt batch size, step count, and seed. It initializes the
+run independently from Linear Tone3 so its result remains comparable to
+Structured GRPO. Override any hyperparameter through its uppercase environment
+variable; use `OUTPUT_NAME` only when an explicit name is required.
+
+### Reward ablation v2
+
+The locked seed-1 queue compares branches initialized independently from the
+same Linear Tone3 checkpoint:
+
+```bash
+tmux new-session -d -s reward_ablation_v2_seed1 \
+  "cd /opt/data/private/jsj/qwen3tts_verl_v2 && \
+   bash scripts/run_reward_ablation_v2_queue.sh"
+```
+
+The conditions are pure weighted S/D/I
+`max(0, 1 - (S + 1.5 D + 1.5 I) / N)`, minimum Tone3 precision/recall, and
+minimum Tone3 precision/recall minus `0.25` times the AEAM soft penalty. The
+AEAM penalty passively captures post-softmax `L3H0`, `L3H1`, and `L3H13`
+target-audio-to-target-text attention. Its backward jump, forward jump,
+coverage, and endpoint hinge thresholds are frozen in
+`configs/aeam_soft_reward_l3_top3_dev20260727.json`; they were fitted only on
+successful calibration samples. The queue runs a two-step AEAM GPU smoke test
+before the full branch.
+
+The final ACI comparison regenerates both no-mask and top-3 median DP `rho=3`
+outputs from the same manifest and per-sample seeds. This is a paired inference
+ablation rather than a comparison against an unrelated stochastic generation.
 
 ## Notes
 

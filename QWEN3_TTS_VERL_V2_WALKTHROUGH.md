@@ -357,12 +357,18 @@ GRPO 当前实现是 lightweight GRPO-style：
 policy_loss = advantage * nll
 ```
 
-PPO / GSPO 用 old NLL 和 new NLL 构造 ratio：
+PPO 用整句 old NLL 和 new NLL 构造 ratio。GSPO 改为论文中的 GSPO-token：
 
 ```text
-ratio = exp(old_nll - new_nll)
-loss = -min(ratio * advantage, clipped_ratio * advantage)
+token_log_ratio = new_token_logp - old_token_logp
+sequence_ratio = exp(mean(token_log_ratio))
+gspo_token_ratio = stop_gradient(sequence_ratio) * exp(new_token_logp - stop_gradient(new_token_logp))
+loss = token_mean(-min(gspo_token_ratio * advantage, clipped_ratio * advantage))
 ```
+
+Qwen3-TTS 的 token action 包含 codec-0、codec EOS 和每帧 15 个自回归 subtalker codec。
+默认将一次 rollout batch 分成 4 个 policy minibatch，使后续 minibatch 相对 old policy
+产生非平凡 importance ratio；GSPO 默认 clip 为 `3e-4/4e-4`，KL 系数为 0。
 
 脚本里暴露了这些参数：
 
@@ -371,6 +377,7 @@ ALGORITHM=grpo|ppo|gspo
 GROUP_SIZE
 PROMPT_BATCH_SIZE
 POLICY_EPOCHS
+POLICY_MINIBATCHES
 CLIP_RATIO
 CLIP_RATIO_LOW
 CLIP_RATIO_HIGH
@@ -751,7 +758,7 @@ scripts/run_qwen3tts_smoke.sh
 - RL runner 目前是 Qwen3-TTS 专用 lightweight 实现，还没有完全接入 verl 标准 actor/critic/ref/rollout worker 架构；
 - speaker similarity 现在用 MFCC cosine，只是低成本 proxy，可以换成专业 speaker verification 模型；
 - SpeechJudge 通过 HTTP server 隔离依赖，稳定但有额外服务管理成本；
-- PPO/GSPO 当前基于 sequence-level NLL ratio，不是 token-level logprob ratio；
+- GSPO 已使用逐 codec action logprob 和 GSPO-token；当前整句语音奖励仍会广播为相同的逐 token advantage；
 - Ray worker 的 gradient sync 是手写 all-reduce，后续可以进一步封装成更标准的 distributed optimizer/engine。
 
 但从工程目标看，这版已经完成了最关键的适配：Qwen3-TTS 能在 verl fork 上完成 SFT、语音 RL、奖励闭环、checkpoint 导出和 SeedTTS 风格评测，并且 clean clone 后有明确的环境构建和 smoke 验收路径。
