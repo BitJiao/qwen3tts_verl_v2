@@ -1,0 +1,7 @@
+{
+  "model": "cosyvoice2",
+  "checkpoint": "base",
+  "samples": 1088,
+  "mean_duration": 4.747720588235294,
+  "mean_latency": 3.11966613143929
+}

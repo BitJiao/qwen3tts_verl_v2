@@ -1,0 +1,38 @@
+{
+  "source_file": "head_metrics.jsonl",
+  "source_size_bytes": 59253684,
+  "source_lines": 14336,
+  "source_sha256": "f90aff84a17ab43d2f5628edb7f44990bd8aa71fc542c10be725d0b50a04c0f5",
+  "join_order": [
+    "head_metrics.part000.jsonl",
+    "head_metrics.part001.jsonl",
+    "head_metrics.part002.jsonl",
+    "head_metrics.part003.jsonl"
+  ],
+  "parts": [
+    {
+      "path": "head_metrics.part000.jsonl",
+      "size_bytes": 14999221,
+      "lines": 3696,
+      "sha256": "66b7b019ea4d0f6bad9ba745d8df3656c48069140f3ed1c842a58f82becfa755"
+    },
+    {
+      "path": "head_metrics.part001.jsonl",
+      "size_bytes": 14997011,
+      "lines": 3168,
+      "sha256": "8c63bb0860d75f424a9032b12d11990ddec2bd92fb754f6c9c7930d6532a675e"
+    },
+    {
+      "path": "head_metrics.part002.jsonl",
+      "size_bytes": 14999399,
+      "lines": 3554,
+      "sha256": "0be701de0d0593a35718660de7aadc2405e69b5c9d22fe70f44db4acc44f8844"
+    },
+    {
+      "path": "head_metrics.part003.jsonl",
+      "size_bytes": 14258053,
+      "lines": 3918,
+      "sha256": "4af53c051d14aaf5dcd72a8e8a9ac916d42edeea3702ddb9e623f21e33e0615a"
+    }
+  ]
+}

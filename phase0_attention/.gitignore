@@ -1,0 +1,10 @@
+__pycache__/
+.plot-venv/
+runs/*
+!runs/**/
+!runs/**/*.json
+!runs/**/*.jsonl
+
+# The API upload path cannot accept this 59 MB blob; tracked line-safe parts
+# and a checksum manifest live next to the ignored local source file.
+runs/base_eager_calibration_seed20260727_with_centers/head_metrics.jsonl

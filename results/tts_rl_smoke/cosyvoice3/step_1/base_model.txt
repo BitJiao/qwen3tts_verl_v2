@@ -1,0 +1,1 @@
+/opt/data/private/jsj/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B-2512

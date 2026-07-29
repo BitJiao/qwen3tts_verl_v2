@@ -1,0 +1,1 @@
+/opt/data/private/jsj/CosyVoice/pretrained_models/CosyVoice2-0.5B

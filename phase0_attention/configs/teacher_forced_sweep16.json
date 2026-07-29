@@ -1,0 +1,19 @@
+{
+  "experiment": "phase0_teacher_forced_sweep16_20260727",
+  "model_path": "/opt/data/private/jsj/Qwen3-TTS-12Hz-1.7B-Base",
+  "input": "phase0_attention/data/aeam_sweep_manifest.jsonl",
+  "input_sha256": "94849865cc5b7e5fd92cf8adefd0d4125c95bed7470662cd567cd784a7d3ddec",
+  "samples": 16,
+  "pair_type": "Seed-TTS ground-truth target waveform and official transcript",
+  "path": "non_streaming_icl_teacher_forced",
+  "device": "cuda:1",
+  "dtype": "bf16",
+  "attention_implementation": "eager",
+  "all_layers": 28,
+  "all_query_heads_per_layer": 16,
+  "forced_aligner": "/opt/data/private/jsj/Qwen3-ForcedAligner-0.6B",
+  "forced_aligner_weights_sha256": "47831d0e82f96b20e9034dba01a075ee06436654719f6a68289e49f1b65ce0e7",
+  "paper_tau": 1.0,
+  "min_aligned_duration_fraction": 0.5,
+  "min_unique_token_time_ratio": 0.25
+}

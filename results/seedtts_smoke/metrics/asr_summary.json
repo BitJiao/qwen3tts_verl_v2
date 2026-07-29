@@ -1,0 +1,31 @@
+{
+  "language": "zh",
+  "metric_name": "CER",
+  "generated": {
+    "evaluated": 1,
+    "failed": 0,
+    "mean_utterance_error_rate": 0.045454545454545456,
+    "corpus_error_rate": 0.045454545454545456,
+    "mean_pinyin_error_rate": 0.0,
+    "substitution_rate": 0.045454545454545456,
+    "deletion_rate": 0.0,
+    "insertion_rate": 0.0,
+    "homophone_substitutions": 1,
+    "homophone_share_of_substitutions": 1.0
+  },
+  "ground_truth_asr_floor": {
+    "evaluated": 1,
+    "failed": 0,
+    "mean_utterance_error_rate": 0.045454545454545456,
+    "corpus_error_rate": 0.045454545454545456,
+    "mean_pinyin_error_rate": 0.0,
+    "substitution_rate": 0.045454545454545456,
+    "deletion_rate": 0.0,
+    "insertion_rate": 0.0,
+    "homophone_substitutions": 1,
+    "homophone_share_of_substitutions": 1.0
+  },
+  "details": "/opt/data/private/jsj/qwen3tts_verl_v2/results/seedtts_smoke/metrics/asr_details.jsonl",
+  "paired_asr_floor_samples": 1,
+  "generated_minus_asr_floor": 0.0
+}

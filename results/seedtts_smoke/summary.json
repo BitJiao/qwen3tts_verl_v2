@@ -1,0 +1,21 @@
+{
+  "total": 1,
+  "ok": 1,
+  "error": 0,
+  "wall_seconds": 49.96350222826004,
+  "throughput_qps": 0.02001460977317932,
+  "audio_seconds": 7.04,
+  "audio_seconds_per_wall_second": 0.1409028528031824,
+  "latency_mean": 30.207984820008278,
+  "latency_p95": 30.207984820008278,
+  "rtf_mean": 4.290906934660267,
+  "rtf_p95": 4.290906934660267,
+  "workers": [
+    {
+      "rank": 0,
+      "total": 1,
+      "ok": 1,
+      "error": 0
+    }
+  ]
+}

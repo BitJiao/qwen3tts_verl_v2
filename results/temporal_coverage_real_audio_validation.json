@@ -1,0 +1,80 @@
+{
+  "source": {
+    "id": "raokouling-0003",
+    "wav_path": "/opt/data/private/jsj/qwen3tts_verl_v2/results/seedtts_base_zh_hardcase/wav_res/raokouling-0003.wav",
+    "text": "快乐宝贝学写字。小猫喜欢吃鱼刺。糖果蜂蜜甜丝丝。大家千万别忘记。",
+    "prior_asr_errors": {
+      "substitutions": 0,
+      "deletions": 0,
+      "insertions": 0
+    }
+  },
+  "variants": {
+    "original": {
+      "duration": 7.52,
+      "score": 1.0,
+      "diagnostics": {
+        "valid": true,
+        "hypothesis": "快乐宝贝学写字，小猫喜欢吃鱼刺，糖果蜂蜜甜丝丝，大家千万别忘记。",
+        "substitutions": 0,
+        "deletions": 0,
+        "insertions": 0,
+        "timed_tokens": 28
+      },
+      "negative_frames": {
+        "count": 0,
+        "first": null,
+        "last": null,
+        "mean_position": null,
+        "eos": 1.0
+      }
+    },
+    "omit_tail": {
+      "duration": 5.263958333333333,
+      "score": 0.5178571428571428,
+      "diagnostics": {
+        "valid": true,
+        "hypothesis": "快乐宝贝学写字。小猫喜欢吃鱼刺。糖果、蜂蜜、甜。",
+        "substitutions": 0,
+        "deletions": 9,
+        "insertions": 0,
+        "timed_tokens": 19
+      },
+      "negative_frames": {
+        "count": 1,
+        "first": 62,
+        "last": 62,
+        "mean_position": 1.0,
+        "eos": -0.3214285671710968
+      }
+    },
+    "repeat_tail": {
+      "duration": 10.528,
+      "score": 0.3571428571428571,
+      "diagnostics": {
+        "valid": true,
+        "hypothesis": "快乐宝贝学写字，小猫喜欢吃鱼刺，糖果蜂蜜甜丝丝，大家千万别忘记。蜂蜜甜丝丝，大家千万别忘记。",
+        "substitutions": 0,
+        "deletions": 0,
+        "insertions": 12,
+        "timed_tokens": 40
+      },
+      "negative_frames": {
+        "count": 33,
+        "first": 89,
+        "last": 123,
+        "mean_position": 0.8477575757575757,
+        "eos": 1.0
+      }
+    }
+  },
+  "checks": {
+    "omission_has_more_deletions": true,
+    "omission_eos_is_negative": true,
+    "omission_score_is_lower": true,
+    "repetition_has_more_insertions": true,
+    "repetition_score_is_lower": true,
+    "repetition_has_negative_frames": true
+  },
+  "passed": true
+}

@@ -1,0 +1,20 @@
+{
+  "language": "en",
+  "metric_name": "WER",
+  "generated": {
+    "evaluated": 1,
+    "failed": 0,
+    "mean_utterance_error_rate": 0.0,
+    "corpus_error_rate": 0.0,
+    "mean_pinyin_error_rate": null,
+    "substitution_rate": 0.0,
+    "deletion_rate": 0.0,
+    "insertion_rate": 0.0,
+    "homophone_substitutions": null,
+    "homophone_share_of_substitutions": null
+  },
+  "ground_truth_asr_floor": null,
+  "details": "results/official_metrics_smoke/whisper_en_fp32/asr_details.jsonl",
+  "paired_asr_floor_samples": 0,
+  "generated_minus_asr_floor": null
+}

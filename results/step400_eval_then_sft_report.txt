@@ -1,0 +1,17 @@
+# Seed-TTS Official WER: Base vs Character GRPO vs Pinyin GRPO Step 400
+
+| Dataset | Base WER | Character GRPO WER | Pinyin Step-400 WER | Step-400 - Base | Step-400 - Character GRPO |
+|---|---:|---:|---:|---:|---:|
+| zh/meta.lst | 0.955% | 0.932% | 1.042% | +0.087 pp | +0.110 pp |
+| en/meta.lst | 1.558% | 1.409% | 1.587% | +0.029 pp | +0.178 pp |
+| zh/hardcase.lst | 6.532% | 6.921% | 7.165% | +0.633 pp | +0.244 pp |
+
+SFT status: SUCCESS
+SFT data: /opt/data/private/jsj/Qwen3-TTS-main/data/minds14_qwen3tts/zh-CN_with_codes.jsonl
+SFT model init: /opt/data/private/jsj/Qwen3-TTS-12Hz-1.7B-Base
+SFT GPUs: 0,1,2,3
+SFT epochs: 1
+SFT started: 2026-07-22 18:17:41 CST
+SFT finished: 2026-07-22 18:19:27 CST
+SFT checkpoint: /opt/data/private/jsj/qwen3tts_verl_v2/checkpoints/qwen3-tts-sft/minds14_zh_8sample_4gpu_20260722
+SFT log: /opt/data/private/jsj/qwen3tts_verl_v2/logs/sft_minds14_zh_8sample_4gpu_20260722.log

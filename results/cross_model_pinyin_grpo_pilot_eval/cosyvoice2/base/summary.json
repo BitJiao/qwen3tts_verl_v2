@@ -1,0 +1,10 @@
+{
+  "model": "cosyvoice2",
+  "checkpoint": "base",
+  "samples": 20,
+  "pinyin_score_mean": 0.9749276076200377,
+  "character_error_rate": 0.04691358024691358,
+  "substitution_rate": 0.03950617283950617,
+  "deletion_rate": 0.006172839506172839,
+  "insertion_rate": 0.0012345679012345679
+}

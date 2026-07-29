@@ -1,0 +1,12 @@
+{
+  "samples": 400,
+  "seedtts_official_macro_error_rate": 0.059069836479653366,
+  "corpus_error_rate": 0.067675952731242,
+  "corpus_substitution_rate": 0.049309477480897916,
+  "corpus_deletion_rate": 0.015613876892411371,
+  "corpus_insertion_rate": 0.0027525983579327036,
+  "pinyin_per_macro": 0.02968406256228647,
+  "pinyin_per_corpus": 0.03720753642446965,
+  "tone3_per_macro": 0.038284027070619266,
+  "tone3_per_corpus": 0.047078923639124866
+}

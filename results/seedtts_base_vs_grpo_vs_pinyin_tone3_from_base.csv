@@ -1,0 +1,5 @@
+model,zh_meta_wer_percent,zh_meta_delta_pp,en_meta_wer_percent,en_meta_delta_pp,zh_hard_wer_percent,zh_hard_delta_pp
+Base,0.955,,1.558,,6.532,
+Character-WER GRPO,0.932,-0.023,1.409,-0.149,6.921,0.389
+Pinyin GRPO (no tone),0.943,-0.012,1.669,0.111,7.361,0.829
+Pinyin GRPO (tone3 latest),0.906,-0.049,1.625,0.067,5.907,-0.625

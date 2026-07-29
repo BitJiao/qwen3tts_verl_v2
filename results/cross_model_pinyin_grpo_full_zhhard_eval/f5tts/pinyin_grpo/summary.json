@@ -1,0 +1,10 @@
+{
+  "model": "f5tts",
+  "checkpoint": "/opt/data/private/jsj/qwen3tts_verl_v2/checkpoints/cross_model_pinyin_grpo_pilot/f5tts/step_200/model.safetensors",
+  "samples": 400,
+  "pinyin_score_mean": 0.842945987461625,
+  "character_error_rate": 0.1809735981419159,
+  "substitution_rate": 0.12418827321420108,
+  "deletion_rate": 0.046736502820306204,
+  "insertion_rate": 0.010048822107408636
+}

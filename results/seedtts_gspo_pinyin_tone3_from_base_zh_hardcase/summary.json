@@ -1,0 +1,39 @@
+{
+  "total": 400,
+  "ok": 400,
+  "error": 0,
+  "wall_seconds": 2722.144912749529,
+  "throughput_qps": 0.14694294860150414,
+  "audio_seconds": 5469.9210000000085,
+  "audio_seconds_per_wall_second": 2.0094158008932235,
+  "latency_mean": 25.9522556396015,
+  "latency_p95": 47.24782100766897,
+  "rtf_mean": 1.9073314929834566,
+  "rtf_p95": 2.038052165103241,
+  "workers": [
+    {
+      "rank": 0,
+      "total": 100,
+      "ok": 100,
+      "error": 0
+    },
+    {
+      "rank": 1,
+      "total": 100,
+      "ok": 100,
+      "error": 0
+    },
+    {
+      "rank": 2,
+      "total": 100,
+      "ok": 100,
+      "error": 0
+    },
+    {
+      "rank": 3,
+      "total": 100,
+      "ok": 100,
+      "error": 0
+    }
+  ]
+}

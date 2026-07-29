@@ -1,0 +1,4 @@
+dataset,base_wer_percent,character_grpo_wer_percent,pinyin_grpo_wer_percent,pinyin_minus_base_pp,pinyin_minus_character_grpo_pp
+zh/meta.lst,0.955,0.932,1.046,+0.091,+0.114
+en/meta.lst,1.558,1.409,1.643,+0.085,+0.234
+zh/hardcase.lst,6.532,6.921,6.223,-0.309,-0.698

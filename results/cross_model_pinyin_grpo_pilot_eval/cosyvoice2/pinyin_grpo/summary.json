@@ -1,0 +1,10 @@
+{
+  "model": "cosyvoice2",
+  "checkpoint": "/opt/data/private/jsj/qwen3tts_verl_v2/checkpoints/cross_model_pinyin_grpo_pilot/cosyvoice2/step_200/llm.pt",
+  "samples": 20,
+  "pinyin_score_mean": 0.9412736136174893,
+  "character_error_rate": 0.10123456790123457,
+  "substitution_rate": 0.09135802469135802,
+  "deletion_rate": 0.009876543209876543,
+  "insertion_rate": 0.0
+}

@@ -1,0 +1,7 @@
+{
+  "model": "f5tts",
+  "checkpoint": "base",
+  "samples": 1088,
+  "mean_duration": 3.821323529411765,
+  "mean_latency": 1.2811280175262842
+}

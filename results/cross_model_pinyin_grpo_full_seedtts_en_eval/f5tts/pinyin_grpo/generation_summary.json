@@ -1,0 +1,7 @@
+{
+  "model": "f5tts",
+  "checkpoint": "/opt/data/private/jsj/qwen3tts_verl_v2/checkpoints/cross_model_pinyin_grpo_pilot/f5tts/step_200/model.safetensors",
+  "samples": 1088,
+  "mean_duration": 3.821323529411765,
+  "mean_latency": 1.2659754125154852
+}

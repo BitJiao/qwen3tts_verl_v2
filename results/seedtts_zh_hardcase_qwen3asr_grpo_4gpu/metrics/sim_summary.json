@@ -1,0 +1,8 @@
+{
+  "evaluated": 400,
+  "failed": 0,
+  "similarity_mean": 0.7420527928322553,
+  "similarity_variance": 0.006495567419237223,
+  "checkpoint": "/opt/data/private/jsj/qwen3tts_verl_v2/models/seedtts/wavlm_large_finetune.pth",
+  "details": "/opt/data/private/jsj/qwen3tts_verl_v2/results/seedtts_zh_hardcase_qwen3asr_grpo_4gpu/metrics/sim_details.jsonl"
+}

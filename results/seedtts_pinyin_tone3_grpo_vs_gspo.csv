@@ -1,0 +1,7 @@
+model,dataset,samples,official_wer_percent,pinyin_per_no_tone_percent,tone3_per_percent,tone_delta_pp,tone3_reward_mean_percent
+Base,zh/meta,2020,0.955,0.332,0.468,0.136,99.532
+Base,zh/hard,400,6.532,3.245,4.264,1.019,95.736
+GRPO-TONE3,zh/meta,2020,0.906,0.329,0.431,0.102,99.569
+GRPO-TONE3,zh/hard,400,5.907,3.045,3.904,0.859,96.096
+GSPO-TONE3,zh/meta,2020,1.046,0.402,0.531,0.128,99.469
+GSPO-TONE3,zh/hard,400,6.223,3.211,4.135,0.924,95.865

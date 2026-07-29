@@ -1,0 +1,1 @@
+recipe/tts_rl/cosyvoice_grpo.py --model_dir /opt/data/private/jsj/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B-2512 --train_jsonl data/tts_rl_smoke_zh.jsonl --output_dir results/tts_rl_smoke/cosyvoice3 --device cuda:0 --asr_device_index 0 --steps 1 --group_size 2 --max_token_text_ratio 8 --train_last_n_layers 1 --save_every 1

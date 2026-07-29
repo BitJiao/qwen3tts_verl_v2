@@ -1,0 +1,20 @@
+{
+  "language": "zh",
+  "metric_name": "CER",
+  "generated": {
+    "evaluated": 400,
+    "failed": 0,
+    "mean_utterance_error_rate": 0.07086075334821021,
+    "corpus_error_rate": 0.07797446727730055,
+    "mean_pinyin_error_rate": 0.03565675450818616,
+    "substitution_rate": 0.05661810070713302,
+    "deletion_rate": 0.009254425513739263,
+    "insertion_rate": 0.012101941056428266,
+    "homophone_substitutions": 708,
+    "homophone_share_of_substitutions": 0.5934618608549874
+  },
+  "ground_truth_asr_floor": null,
+  "details": "/opt/data/private/jsj/qwen3tts_verl_v2/results/cross_model_pinyin_grpo_full_zhhard_eval/cosyvoice2/pinyin_grpo/official_metrics/paraformer_zh/asr_details.jsonl",
+  "paired_asr_floor_samples": 0,
+  "generated_minus_asr_floor": null
+}

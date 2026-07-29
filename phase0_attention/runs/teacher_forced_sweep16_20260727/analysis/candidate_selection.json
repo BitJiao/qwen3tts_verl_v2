@@ -1,0 +1,531 @@
+{
+  "selection_data": "ground-truth teacher-forced AEAM sweep only",
+  "samples": 16,
+  "heads_scanned": 448,
+  "paper_tau": 1.0,
+  "min_target_text_mass_dev_threshold": 0.1,
+  "top_k": 3,
+  "bootstrap_iterations": 2000,
+  "bootstrap_seed": 20260727,
+  "selected_heads_cli": "3:0,3:1,3:13",
+  "selected": [
+    {
+      "layer": 3,
+      "head": 0,
+      "samples": 16,
+      "aeam_cost_paper_mean": 0.32183410720242966,
+      "aeam_cost_paper_ci95": [
+        0.2946584386646911,
+        0.3501303650535444
+      ],
+      "entropy_cost_mean": 0.3193788990734012,
+      "entropy_cost_ci95": [
+        0.2922712149447207,
+        0.3463195067081784
+      ],
+      "normalized_entropy_mean": 0.11589297295083888,
+      "normalized_entropy_ci95": [
+        0.10665957957364026,
+        0.1266536129181855
+      ],
+      "target_text_attention_mass_mean_mean": 0.7031117901206017,
+      "target_text_attention_mass_mean_ci95": [
+        0.6641507623717189,
+        0.7399738534353674
+      ],
+      "monotonic_violation_rate_mean": 0.0045248384363356375,
+      "monotonic_violation_rate_ci95": [
+        0.0009328358208955224,
+        0.008733040715826978
+      ],
+      "argmax_coverage_mean": 1.0,
+      "argmax_coverage_ci95": [
+        1.0,
+        1.0
+      ],
+      "endpoint_gap_mean": 0.004360676379554238,
+      "endpoint_gap_ci95": [
+        0.0023490624929330055,
+        0.006932149079207017
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 3,
+      "head": 1,
+      "samples": 16,
+      "aeam_cost_paper_mean": 0.35590787537043783,
+      "aeam_cost_paper_ci95": [
+        0.32314430321669874,
+        0.3957175232331013
+      ],
+      "entropy_cost_mean": 0.3508148881502775,
+      "entropy_cost_ci95": [
+        0.3176809949175773,
+        0.39226975918230456
+      ],
+      "normalized_entropy_mean": 0.127167849140254,
+      "normalized_entropy_ci95": [
+        0.11607521144012545,
+        0.140926333689559
+      ],
+      "target_text_attention_mass_mean_mean": 0.6930574551224709,
+      "target_text_attention_mass_mean_ci95": [
+        0.6623452394269407,
+        0.7206986351870001
+      ],
+      "monotonic_violation_rate_mean": 0.004704693718841595,
+      "monotonic_violation_rate_ci95": [
+        0.001644736842105263,
+        0.00841799147060212
+      ],
+      "argmax_coverage_mean": 0.9562601461038961,
+      "argmax_coverage_ci95": [
+        0.9304788961038961,
+        0.9800020292207792
+      ],
+      "endpoint_gap_mean": 0.05089231326070574,
+      "endpoint_gap_ci95": [
+        0.035369990869366694,
+        0.06778435193643498
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 3,
+      "head": 13,
+      "samples": 16,
+      "aeam_cost_paper_mean": 0.8763248998817587,
+      "aeam_cost_paper_ci95": [
+        0.8370073150746203,
+        0.9215736647343864
+      ],
+      "entropy_cost_mean": 0.8645314853317473,
+      "entropy_cost_ci95": [
+        0.8238328936783366,
+        0.9081498844648317
+      ],
+      "normalized_entropy_mean": 0.3139848956074755,
+      "normalized_entropy_ci95": [
+        0.29979641705059623,
+        0.3282609531970531
+      ],
+      "target_text_attention_mass_mean_mean": 0.8178524635732174,
+      "target_text_attention_mass_mean_ci95": [
+        0.8003824392333627,
+        0.8337724181823433
+      ],
+      "monotonic_violation_rate_mean": 0.002731766741948154,
+      "monotonic_violation_rate_ci95": [
+        0.0,
+        0.005661454241948154
+      ],
+      "argmax_coverage_mean": 0.9143250391828599,
+      "argmax_coverage_ci95": [
+        0.8938051707127315,
+        0.9330029136182072
+      ],
+      "endpoint_gap_mean": 0.061264931839651135,
+      "endpoint_gap_ci95": [
+        0.04963392852686588,
+        0.07333668762881132
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    }
+  ],
+  "eligible": [
+    {
+      "layer": 3,
+      "head": 0,
+      "samples": 16,
+      "aeam_cost_paper_mean": 0.32183410720242966,
+      "aeam_cost_paper_ci95": [
+        0.2946584386646911,
+        0.3501303650535444
+      ],
+      "entropy_cost_mean": 0.3193788990734012,
+      "entropy_cost_ci95": [
+        0.2922712149447207,
+        0.3463195067081784
+      ],
+      "normalized_entropy_mean": 0.11589297295083888,
+      "normalized_entropy_ci95": [
+        0.10665957957364026,
+        0.1266536129181855
+      ],
+      "target_text_attention_mass_mean_mean": 0.7031117901206017,
+      "target_text_attention_mass_mean_ci95": [
+        0.6641507623717189,
+        0.7399738534353674
+      ],
+      "monotonic_violation_rate_mean": 0.0045248384363356375,
+      "monotonic_violation_rate_ci95": [
+        0.0009328358208955224,
+        0.008733040715826978
+      ],
+      "argmax_coverage_mean": 1.0,
+      "argmax_coverage_ci95": [
+        1.0,
+        1.0
+      ],
+      "endpoint_gap_mean": 0.004360676379554238,
+      "endpoint_gap_ci95": [
+        0.0023490624929330055,
+        0.006932149079207017
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 3,
+      "head": 1,
+      "samples": 16,
+      "aeam_cost_paper_mean": 0.35590787537043783,
+      "aeam_cost_paper_ci95": [
+        0.32314430321669874,
+        0.3957175232331013
+      ],
+      "entropy_cost_mean": 0.3508148881502775,
+      "entropy_cost_ci95": [
+        0.3176809949175773,
+        0.39226975918230456
+      ],
+      "normalized_entropy_mean": 0.127167849140254,
+      "normalized_entropy_ci95": [
+        0.11607521144012545,
+        0.140926333689559
+      ],
+      "target_text_attention_mass_mean_mean": 0.6930574551224709,
+      "target_text_attention_mass_mean_ci95": [
+        0.6623452394269407,
+        0.7206986351870001
+      ],
+      "monotonic_violation_rate_mean": 0.004704693718841595,
+      "monotonic_violation_rate_ci95": [
+        0.001644736842105263,
+        0.00841799147060212
+      ],
+      "argmax_coverage_mean": 0.9562601461038961,
+      "argmax_coverage_ci95": [
+        0.9304788961038961,
+        0.9800020292207792
+      ],
+      "endpoint_gap_mean": 0.05089231326070574,
+      "endpoint_gap_ci95": [
+        0.035369990869366694,
+        0.06778435193643498
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 3,
+      "head": 13,
+      "samples": 16,
+      "aeam_cost_paper_mean": 0.8763248998817587,
+      "aeam_cost_paper_ci95": [
+        0.8370073150746203,
+        0.9215736647343864
+      ],
+      "entropy_cost_mean": 0.8645314853317473,
+      "entropy_cost_ci95": [
+        0.8238328936783366,
+        0.9081498844648317
+      ],
+      "normalized_entropy_mean": 0.3139848956074755,
+      "normalized_entropy_ci95": [
+        0.29979641705059623,
+        0.3282609531970531
+      ],
+      "target_text_attention_mass_mean_mean": 0.8178524635732174,
+      "target_text_attention_mass_mean_ci95": [
+        0.8003824392333627,
+        0.8337724181823433
+      ],
+      "monotonic_violation_rate_mean": 0.002731766741948154,
+      "monotonic_violation_rate_ci95": [
+        0.0,
+        0.005661454241948154
+      ],
+      "argmax_coverage_mean": 0.9143250391828599,
+      "argmax_coverage_ci95": [
+        0.8938051707127315,
+        0.9330029136182072
+      ],
+      "endpoint_gap_mean": 0.061264931839651135,
+      "endpoint_gap_ci95": [
+        0.04963392852686588,
+        0.07333668762881132
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 17,
+      "head": 9,
+      "samples": 16,
+      "aeam_cost_paper_mean": 1.1504620761180007,
+      "aeam_cost_paper_ci95": [
+        1.0935003442702038,
+        1.2003182986240155
+      ],
+      "entropy_cost_mean": 1.125202173208825,
+      "entropy_cost_ci95": [
+        1.0738450053467623,
+        1.1721897757091944
+      ],
+      "normalized_entropy_mean": 0.4092288414109174,
+      "normalized_entropy_ci95": [
+        0.38930933857315464,
+        0.42967175801302376
+      ],
+      "target_text_attention_mass_mean_mean": 0.16102041816338897,
+      "target_text_attention_mass_mean_ci95": [
+        0.14339298345148563,
+        0.17807322245789692
+      ],
+      "monotonic_violation_rate_mean": 0.12806208433287242,
+      "monotonic_violation_rate_ci95": [
+        0.1031180818825657,
+        0.1525371500794671
+      ],
+      "argmax_coverage_mean": 0.9856139520202021,
+      "argmax_coverage_ci95": [
+        0.9727426609848485,
+        0.9965277777777778
+      ],
+      "endpoint_gap_mean": 0.261567599760981,
+      "endpoint_gap_ci95": [
+        0.20241794653206457,
+        0.3229894687498702
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 14,
+      "head": 14,
+      "samples": 16,
+      "aeam_cost_paper_mean": 1.2649926500071231,
+      "aeam_cost_paper_ci95": [
+        1.1944424627195231,
+        1.319770653833367
+      ],
+      "entropy_cost_mean": 1.177721735853854,
+      "entropy_cost_ci95": [
+        1.119031839373244,
+        1.2274378258289003
+      ],
+      "normalized_entropy_mean": 0.4274205035215276,
+      "normalized_entropy_ci95": [
+        0.4075006137468931,
+        0.44539080325826724
+      ],
+      "target_text_attention_mass_mean_mean": 0.1095749270170927,
+      "target_text_attention_mass_mean_ci95": [
+        0.09689307525986805,
+        0.12319745318964123
+      ],
+      "monotonic_violation_rate_mean": 0.2922506884540582,
+      "monotonic_violation_rate_ci95": [
+        0.27238426360617085,
+        0.31309595096806464
+      ],
+      "argmax_coverage_mean": 0.9958333333333333,
+      "argmax_coverage_ci95": [
+        0.9875,
+        1.0
+      ],
+      "endpoint_gap_mean": 0.3839655364978982,
+      "endpoint_gap_ci95": [
+        0.3388120543766995,
+        0.42884083232039005
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 18,
+      "head": 2,
+      "samples": 16,
+      "aeam_cost_paper_mean": 1.4689080534185315,
+      "aeam_cost_paper_ci95": [
+        1.3926915267450644,
+        1.5305608216151567
+      ],
+      "entropy_cost_mean": 1.4024219993625286,
+      "entropy_cost_ci95": [
+        1.3366791959232436,
+        1.460584204332622
+      ],
+      "normalized_entropy_mean": 0.5088413502335705,
+      "normalized_entropy_ci95": [
+        0.48850604170293377,
+        0.5296055725183929
+      ],
+      "target_text_attention_mass_mean_mean": 0.18909259559586644,
+      "target_text_attention_mass_mean_ci95": [
+        0.16829775749938564,
+        0.20806390001671388
+      ],
+      "monotonic_violation_rate_mean": 0.13961352045348568,
+      "monotonic_violation_rate_ci95": [
+        0.11313197792357817,
+        0.16783708831999214
+      ],
+      "argmax_coverage_mean": 0.9547128585069005,
+      "argmax_coverage_ci95": [
+        0.935354106112662,
+        0.9740917769067009
+      ],
+      "endpoint_gap_mean": 0.4609282812162879,
+      "endpoint_gap_ci95": [
+        0.41066410971451933,
+        0.5120785962819435
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 3,
+      "head": 12,
+      "samples": 16,
+      "aeam_cost_paper_mean": 1.6506124796982684,
+      "aeam_cost_paper_ci95": [
+        1.614002919726303,
+        1.6875866065029221
+      ],
+      "entropy_cost_mean": 1.610030331703044,
+      "entropy_cost_ci95": [
+        1.5741285390673387,
+        1.645079035397368
+      ],
+      "normalized_entropy_mean": 0.5849677872113345,
+      "normalized_entropy_ci95": [
+        0.571528242560681,
+        0.598191603122355
+      ],
+      "target_text_attention_mass_mean_mean": 0.6816191226243973,
+      "target_text_attention_mass_mean_ci95": [
+        0.6562507797963917,
+        0.7051878524012863
+      ],
+      "monotonic_violation_rate_mean": 0.015385215977805669,
+      "monotonic_violation_rate_ci95": [
+        0.010688509571771752,
+        0.01991161438829563
+      ],
+      "argmax_coverage_mean": 0.7591730960075245,
+      "argmax_coverage_ci95": [
+        0.70646828808527,
+        0.8081742097571899
+      ],
+      "endpoint_gap_mean": 0.07565625424349706,
+      "endpoint_gap_ci95": [
+        0.06287140601282346,
+        0.08862410908234014
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 1,
+      "head": 5,
+      "samples": 16,
+      "aeam_cost_paper_mean": 1.6882444327750408,
+      "aeam_cost_paper_ci95": [
+        1.616952022087284,
+        1.7575034846961346
+      ],
+      "entropy_cost_mean": 1.5644918670013637,
+      "entropy_cost_ci95": [
+        1.5031372486930392,
+        1.627020662307443
+      ],
+      "normalized_entropy_mean": 0.5687234006729693,
+      "normalized_entropy_ci95": [
+        0.5453745393467899,
+        0.5936144982939452
+      ],
+      "target_text_attention_mass_mean_mean": 0.4754379279911518,
+      "target_text_attention_mass_mean_ci95": [
+        0.44609606959857045,
+        0.5042687472421676
+      ],
+      "monotonic_violation_rate_mean": 0.33269080627647646,
+      "monotonic_violation_rate_ci95": [
+        0.30854557038818436,
+        0.35550717211610633
+      ],
+      "argmax_coverage_mean": 0.947793454958261,
+      "argmax_coverage_ci95": [
+        0.9149866188192001,
+        0.9761591478696742
+      ],
+      "endpoint_gap_mean": 0.4369227890950963,
+      "endpoint_gap_ci95": [
+        0.4200803478240409,
+        0.45307028466852456
+      ],
+      "per_sample_paper_tau_pass_rate": 1.0,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    },
+    {
+      "layer": 17,
+      "head": 3,
+      "samples": 16,
+      "aeam_cost_paper_mean": 1.8716853206953128,
+      "aeam_cost_paper_ci95": [
+        1.8070326306133857,
+        1.9428618665689064
+      ],
+      "entropy_cost_mean": 1.8220151652154923,
+      "entropy_cost_ci95": [
+        1.7624898848314587,
+        1.8803156918939197
+      ],
+      "normalized_entropy_mean": 0.6608794099179229,
+      "normalized_entropy_ci95": [
+        0.6500226540514632,
+        0.6744304650281983
+      ],
+      "target_text_attention_mass_mean_mean": 0.15875244932249188,
+      "target_text_attention_mass_mean_ci95": [
+        0.13903413277585058,
+        0.17656043260358273
+      ],
+      "monotonic_violation_rate_mean": 0.07593231501689693,
+      "monotonic_violation_rate_ci95": [
+        0.06082280010367066,
+        0.09334727739376532
+      ],
+      "argmax_coverage_mean": 0.8740321541642799,
+      "argmax_coverage_ci95": [
+        0.8480758234000122,
+        0.8982011923675927
+      ],
+      "endpoint_gap_mean": 0.2534892754390422,
+      "endpoint_gap_ci95": [
+        0.21594499324245733,
+        0.29313751623550216
+      ],
+      "per_sample_paper_tau_pass_rate": 0.875,
+      "average_paper_tau_pass": true,
+      "text_mass_pass": true
+    }
+  ]
+}

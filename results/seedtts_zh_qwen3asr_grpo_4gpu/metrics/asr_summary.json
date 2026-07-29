@@ -1,0 +1,31 @@
+{
+  "language": "zh",
+  "metric_name": "CER",
+  "generated": {
+    "evaluated": 2020,
+    "failed": 0,
+    "mean_utterance_error_rate": 0.009301555745210553,
+    "corpus_error_rate": 0.009795107178346661,
+    "mean_pinyin_error_rate": 0.003062479823002874,
+    "substitution_rate": 0.008730421615482894,
+    "deletion_rate": 0.0002365967917475039,
+    "insertion_rate": 0.0008280887711162637,
+    "homophone_substitutions": 276,
+    "homophone_share_of_substitutions": 0.7479674796747967
+  },
+  "ground_truth_asr_floor": {
+    "evaluated": 2020,
+    "failed": 0,
+    "mean_utterance_error_rate": 0.012520987545231307,
+    "corpus_error_rate": 0.013249420337860219,
+    "mean_pinyin_error_rate": 0.005869978910333921,
+    "substitution_rate": 0.011403965362229687,
+    "deletion_rate": 0.0005205129418445086,
+    "insertion_rate": 0.001324942033786022,
+    "homophone_substitutions": 299,
+    "homophone_share_of_substitutions": 0.6203319502074689
+  },
+  "details": "/opt/data/private/jsj/qwen3tts_verl_v2/results/seedtts_zh_qwen3asr_grpo_4gpu/metrics/asr_details.jsonl",
+  "paired_asr_floor_samples": 2020,
+  "generated_minus_asr_floor": -0.0032194318000207524
+}

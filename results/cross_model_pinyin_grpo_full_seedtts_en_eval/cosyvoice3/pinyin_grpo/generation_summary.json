@@ -1,0 +1,7 @@
+{
+  "model": "cosyvoice3",
+  "checkpoint": "/opt/data/private/jsj/qwen3tts_verl_v2/checkpoints/cross_model_pinyin_grpo_pilot/cosyvoice3/step_200/llm.pt",
+  "samples": 1088,
+  "mean_duration": 4.743419117647059,
+  "mean_latency": 3.2878046134925065
+}

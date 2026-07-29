@@ -1,0 +1,20 @@
+{
+  "language": "en",
+  "metric_name": "WER",
+  "generated": {
+    "evaluated": 1088,
+    "failed": 0,
+    "mean_utterance_error_rate": 0.10046031496409104,
+    "corpus_error_rate": 0.09521389241846676,
+    "mean_pinyin_error_rate": null,
+    "substitution_rate": 0.06946209233375689,
+    "deletion_rate": 0.015078356628547226,
+    "insertion_rate": 0.010673443456162644,
+    "homophone_substitutions": null,
+    "homophone_share_of_substitutions": null
+  },
+  "ground_truth_asr_floor": null,
+  "details": "results/cross_model_pinyin_grpo_full_seedtts_en_eval/f5tts/pinyin_grpo/official_metrics/whisper_large_v3/asr_details.jsonl",
+  "paired_asr_floor_samples": 0,
+  "generated_minus_asr_floor": null
+}

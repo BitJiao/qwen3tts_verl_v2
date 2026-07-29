@@ -1,0 +1,8 @@
+{
+  "evaluated": 1,
+  "failed": 0,
+  "similarity_mean": 0.8644075393676758,
+  "similarity_variance": 0.0,
+  "checkpoint": "/opt/data/private/jsj/qwen3tts_verl_v2/models/seedtts/wavlm_large_finetune.pth",
+  "details": "results/seedtts_smoke/metrics/sim_details.jsonl"
+}

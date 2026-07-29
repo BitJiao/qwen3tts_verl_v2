@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "rows": 600,
+  "hard_rows": 400,
+  "control_rows": 200,
+  "calibration_rows": 32,
+  "test_rows": 568,
+  "seed": 20260727,
+  "output_sha256": "b4ecafd79fc714de9ddf2e49cd54f1a5dbb55a3c3ab6a93577521caaf18773f6",
+  "inputs": {
+    "/opt/data/private/jsj/qwen3tts_verl_v2/results/seedtts_base_zh_hardcase/manifest.jsonl": "41a089eaca64b8f601a7cc74c09881fc46f74ca2344d54e18e77ec34c973fe46",
+    "/opt/data/private/jsj/qwen3tts_verl_v2/results/seedtts_base_zh_hardcase/official_wer.txt": "6ca9f4201bf96303ae5141abcc3b9f9ce47d381df4c45e3e06e948a380378849",
+    "/opt/data/private/jsj/qwen3tts_verl_v2/results/seedtts_base_zh_meta/manifest.jsonl": "d09378165991c77d1dbd3452dd5def10a6e779c8e120813e9209f7b6ca082649",
+    "/opt/data/private/jsj/qwen3tts_verl_v2/results/seedtts_base_zh_meta/official_wer.txt": "c3ec72aea0f26c6f3db89411dbee045a60cea6346e1359e2ef241b962d7d2ce6"
+  },
+  "warning": "Provisional ASR edit labels are not manual failure labels. Test remains locked after manual adjudication."
+}

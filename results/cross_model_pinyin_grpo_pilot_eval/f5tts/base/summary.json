@@ -1,0 +1,10 @@
+{
+  "model": "f5tts",
+  "checkpoint": "base",
+  "samples": 20,
+  "pinyin_score_mean": 0.7783264796353555,
+  "character_error_rate": 0.27530864197530863,
+  "substitution_rate": 0.21728395061728395,
+  "deletion_rate": 0.043209876543209874,
+  "insertion_rate": 0.014814814814814815
+}

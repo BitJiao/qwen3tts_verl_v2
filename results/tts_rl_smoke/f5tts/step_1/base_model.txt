@@ -1,0 +1,1 @@
+/opt/data/private/jsj/F5-TTS/ckpts/F5TTS_v1_Base/model_1250000.safetensors

@@ -1,0 +1,20 @@
+{
+  "language": "en",
+  "metric_name": "WER",
+  "generated": {
+    "evaluated": 1088,
+    "failed": 0,
+    "mean_utterance_error_rate": 0.019606587364480964,
+    "corpus_error_rate": 0.019567979669631513,
+    "mean_pinyin_error_rate": null,
+    "substitution_rate": 0.015756035578144853,
+    "deletion_rate": 0.0027954256670902162,
+    "insertion_rate": 0.0010165184243964421,
+    "homophone_substitutions": null,
+    "homophone_share_of_substitutions": null
+  },
+  "ground_truth_asr_floor": null,
+  "details": "results/cross_model_pinyin_grpo_full_seedtts_en_eval/cosyvoice3/base/official_metrics/whisper_large_v3/asr_details.jsonl",
+  "paired_asr_floor_samples": 0,
+  "generated_minus_asr_floor": null
+}
