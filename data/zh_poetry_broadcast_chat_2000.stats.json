@@ -1,0 +1,31 @@
+{
+  "total": 2000,
+  "categories": {
+    "classical_poetry": 500,
+    "broadcast": 500,
+    "casual_chat": 1000
+  },
+  "unique_texts": 2000,
+  "lengths": {
+    "classical_poetry": {
+      "min": 24,
+      "max": 124,
+      "mean": 48.74
+    },
+    "broadcast": {
+      "min": 20,
+      "max": 40,
+      "mean": 29.57
+    },
+    "casual_chat": {
+      "min": 20,
+      "max": 40,
+      "mean": 25.9
+    }
+  },
+  "sources": {
+    "casual_chat": "thu-coai LCCC (MIT)",
+    "broadcast": "China News Service public RSS and linked articles",
+    "classical_poetry": "chinese-poetry (MIT)"
+  }
+}

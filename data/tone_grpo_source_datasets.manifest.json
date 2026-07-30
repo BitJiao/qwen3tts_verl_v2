@@ -1,0 +1,62 @@
+{
+  "description": "Source and split datasets used by the Chinese Tone/GRPO training recipes.",
+  "path_note": "Rows with a non-empty ref_audio retain the original absolute local path and require path remapping outside the source workspace.",
+  "split_note": "zh_hardcase_rl.train.jsonl and zh_hardcase_rl.validation.jsonl are a separately saved group split, not a row-wise partition of the current zh_hardcase_augmented_x10.grpo.jsonl. Their 360 and 40 unique source_id groups do not overlap.",
+  "datasets": [
+    {
+      "path": "zh_poetry_broadcast_chat_2000.grpo.jsonl",
+      "rows": 2000,
+      "sha256": "0f0193e330706bde45700ff64a9119ff9750f74bed1a99510c137ecb47709dfd",
+      "composition": {
+        "classical_poetry": 500,
+        "broadcast": 500,
+        "casual_chat": 1000
+      }
+    },
+    {
+      "path": "zh_poetry_broadcast_chat_2000.stats.json",
+      "documents": 1,
+      "sha256": "946467137e8441fc65431b6813840fe5ce79c6f4045115f5b9c4d95eb5824350"
+    },
+    {
+      "path": "zh_casual_chat_1000.grpo.jsonl",
+      "rows": 1000,
+      "sha256": "150bde2285aa3b67a3a37277f7498e9cd85241e7693f0b7f6d5a99ac0dd544f2"
+    },
+    {
+      "path": "zh_classical_poetry_500.grpo.jsonl",
+      "rows": 500,
+      "sha256": "0a13c9e3b22db862ad310092ddf542f4d8ff8a9180eabb78e60e248cd128027f"
+    },
+    {
+      "path": "zh_broadcast_500.grpo.jsonl",
+      "rows": 500,
+      "sha256": "e211b2255dbd4973effba4749a92490abe695478b05f143bcbffa58f240564f2"
+    },
+    {
+      "path": "zh_hardcase_augmented_x10.grpo.jsonl",
+      "rows": 4000,
+      "sha256": "35f81c6068522e528ddffb95a4a1919299f89b03f77ceaa657db4beca41858cd"
+    },
+    {
+      "path": "zh_hardcase_augmented_x10.jsonl",
+      "rows": 4000,
+      "sha256": "e16ba70cf6de89bbb310e209db4d265915d003c5b9afc8a12f880ada67aa710d"
+    },
+    {
+      "path": "zh_hardcase_rl.train.jsonl",
+      "rows": 3600,
+      "sha256": "76d200424fbfc1a4aebe800a518dc5d7a408500f9e9cf85bddb91d6dfe3d2e08"
+    },
+    {
+      "path": "zh_hardcase_rl.validation.jsonl",
+      "rows": 400,
+      "sha256": "3b8ef55a5483c32862f1a0a7659537fbbd73b7ea60d0055a584e96b440108a6e"
+    }
+  ],
+  "declared_upstream_sources": {
+    "casual_chat": "thu-coai LCCC (MIT)",
+    "broadcast": "China News Service public RSS and linked articles",
+    "classical_poetry": "chinese-poetry (MIT)"
+  }
+}
