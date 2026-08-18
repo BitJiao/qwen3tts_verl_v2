@@ -19,9 +19,11 @@ from transformers import AutoConfig
 from recipe.qwen3_tts.grpo_trainer import (
     build_training_batch,
     call_reward_results,
+    component_group_advantages,
     format_eta,
     generate_voice_clone_rollouts,
     group_advantages,
+    hybrid_component_group_advantages,
     grpo_loss_from_token_log_probs,
     import_reward_fn,
     load_jsonl,
@@ -31,6 +33,7 @@ from recipe.qwen3_tts.grpo_trainer import (
     policy_loss_from_token_log_probs,
     qwen3_tts_nll,
     qwen3_tts_token_log_probs,
+    reward_diagnostic_summary,
     resolve_local_model_dir,
     save_checkpoint,
     split_policy_minibatches,
@@ -421,6 +424,19 @@ def ray_main(args):
         raise ValueError("--temporal_token_rewards currently requires --algorithm grpo")
     if args.temporal_reward_weight < 0.0:
         raise ValueError("--temporal_reward_weight must be >= 0")
+    if args.component_residual_weight < 0.0:
+        raise ValueError("--component_residual_weight must be >= 0")
+    if args.component_advantage_clip <= 0.0:
+        raise ValueError("--component_advantage_clip must be > 0")
+    component_weights = (
+        args.component_substitution_weight,
+        args.component_deletion_weight,
+        args.component_insertion_weight,
+    )
+    if any(weight < 0.0 for weight in component_weights):
+        raise ValueError("component advantage weights must be >= 0")
+    if args.component_advantages and not any(component_weights):
+        raise ValueError("component advantages require at least one positive weight")
 
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -494,6 +510,14 @@ def ray_main(args):
                     "policy_epochs": args.policy_epochs,
                     "policy_minibatches": args.policy_minibatches,
                     "sub_talker_loss_coef": args.sub_talker_loss_coef,
+                    "component_advantages": args.component_advantages,
+                    "component_weights": {
+                        "substitutions": args.component_substitution_weight,
+                        "deletions": args.component_deletion_weight,
+                        "insertions": args.component_insertion_weight,
+                    },
+                    "component_residual_weight": args.component_residual_weight,
+                    "component_advantage_clip": args.component_advantage_clip,
                     "num_epochs": args.num_epochs,
                     "max_steps": args.max_steps,
                     "steps_per_epoch": steps_per_epoch,
@@ -539,7 +563,14 @@ def ray_main(args):
                 train_records_by_worker: list[list[dict[str, Any]]] = [[] for _ in range(num_workers)]
                 step_rewards: list[float] = []
                 step_advantages: list[float] = []
+                step_reward_results: list[dict[str, Any]] = []
                 zero_advantage_groups = 0
+                component_active_groups = {
+                    "substitutions": 0,
+                    "deletions": 0,
+                    "insertions": 0,
+                    "scalar_fallback": 0,
+                }
                 for sample_idx in sorted(records_by_sample):
                     sample = prompt_batch[sample_idx]
                     flat_codes = []
@@ -578,6 +609,7 @@ def ray_main(args):
                         )
 
                     flat_rewards = [float(result["score"]) for result in flat_reward_results]
+                    step_reward_results.extend(flat_reward_results)
 
                     if len(flat_rewards) != len(flat_codes):
                         raise RuntimeError(
@@ -585,7 +617,30 @@ def ray_main(args):
                             f"{len(flat_rewards)} rewards for {len(flat_codes)} rollouts"
                         )
 
-                    advantages = group_advantages(flat_rewards, args.advantage_eps)
+                    if args.component_advantages:
+                        if args.component_residual_weight > 0.0:
+                            advantages, active_components = hybrid_component_group_advantages(
+                                flat_rewards,
+                                flat_reward_results,
+                                args.advantage_eps,
+                                residual_weight=args.component_residual_weight,
+                                component_clip=args.component_advantage_clip,
+                                substitution_weight=args.component_substitution_weight,
+                                deletion_weight=args.component_deletion_weight,
+                                insertion_weight=args.component_insertion_weight,
+                            )
+                        else:
+                            advantages, active_components = component_group_advantages(
+                                flat_reward_results,
+                                args.advantage_eps,
+                                substitution_weight=args.component_substitution_weight,
+                                deletion_weight=args.component_deletion_weight,
+                                insertion_weight=args.component_insertion_weight,
+                            )
+                        for name, active in active_components.items():
+                            component_active_groups[name] += int(active)
+                    else:
+                        advantages = group_advantages(flat_rewards, args.advantage_eps)
                     if torch.count_nonzero(advantages).item() == 0:
                         zero_advantage_groups += 1
                     advantage_values = [float(value) for value in advantages.tolist()]
@@ -658,6 +713,10 @@ def ray_main(args):
                             "kl_approx_mean": _mean(step_kls),
                             "kl_coef": args.kl_coef,
                             "zero_advantage_groups": zero_advantage_groups,
+                            "component_active_substitution_groups": component_active_groups["substitutions"],
+                            "component_active_deletion_groups": component_active_groups["deletions"],
+                            "component_active_insertion_groups": component_active_groups["insertions"],
+                            "component_scalar_fallback_groups": component_active_groups["scalar_fallback"],
                             "grad_norm": _mean([float(stats["grad_norm"]) for stats in worker_stats]),
                             "generated_rollouts": generated_rollouts,
                             "local_rollouts": [int(stats["local_rollouts"]) for stats in worker_stats],
@@ -665,6 +724,7 @@ def ray_main(args):
                             "train_seconds": train_seconds,
                             "step_seconds": step_seconds,
                             "rollouts_per_second": generated_rollouts / max(step_seconds, 1e-6),
+                            **reward_diagnostic_summary(step_reward_results),
                         },
                         ensure_ascii=False,
                     ),

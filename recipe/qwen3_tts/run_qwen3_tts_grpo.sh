@@ -57,6 +57,12 @@ RAY_PG_TIMEOUT_S=${RAY_PG_TIMEOUT_S:-1800}
 RAY_REWARD_ON_WORKER=${RAY_REWARD_ON_WORKER:-0}
 TEMPORAL_TOKEN_REWARDS=${TEMPORAL_TOKEN_REWARDS:-0}
 TEMPORAL_REWARD_WEIGHT=${TEMPORAL_REWARD_WEIGHT:-0.25}
+COMPONENT_ADVANTAGES=${COMPONENT_ADVANTAGES:-0}
+COMPONENT_SUBSTITUTION_WEIGHT=${COMPONENT_SUBSTITUTION_WEIGHT:-1.0}
+COMPONENT_DELETION_WEIGHT=${COMPONENT_DELETION_WEIGHT:-1.0}
+COMPONENT_INSERTION_WEIGHT=${COMPONENT_INSERTION_WEIGHT:-1.0}
+COMPONENT_RESIDUAL_WEIGHT=${COMPONENT_RESIDUAL_WEIGHT:-0.0}
+COMPONENT_ADVANTAGE_CLIP=${COMPONENT_ADVANTAGE_CLIP:-2.0}
 REWARD_ASR_BACKEND=${REWARD_ASR_BACKEND:-transformers}
 ASR_MODEL_PATH=${ASR_MODEL_PATH:-${VERL_ROOT}/models/openai-whisper-small}
 ASR_MODEL_PATH="$(qwen3tts_abs_path "${ASR_MODEL_PATH}" "${VERL_ROOT}")"
@@ -133,6 +139,11 @@ ARGS=(
   --weight_decay "${WEIGHT_DECAY}"
   --max_grad_norm "${MAX_GRAD_NORM}"
   --sub_talker_loss_coef "${SUB_TALKER_LOSS_COEF}"
+  --component_substitution_weight "${COMPONENT_SUBSTITUTION_WEIGHT}"
+  --component_deletion_weight "${COMPONENT_DELETION_WEIGHT}"
+  --component_insertion_weight "${COMPONENT_INSERTION_WEIGHT}"
+  --component_residual_weight "${COMPONENT_RESIDUAL_WEIGHT}"
+  --component_advantage_clip "${COMPONENT_ADVANTAGE_CLIP}"
   --temporal_reward_weight "${TEMPORAL_REWARD_WEIGHT}"
   --save_freq "${SAVE_FREQ}"
   --policy_epochs "${POLICY_EPOCHS}"
@@ -186,6 +197,12 @@ esac
 case "${TEMPORAL_TOKEN_REWARDS}" in
   1|true|True|TRUE|yes|Yes|YES)
     ARGS+=(--temporal_token_rewards)
+    ;;
+esac
+
+case "${COMPONENT_ADVANTAGES}" in
+  1|true|True|TRUE|yes|Yes|YES)
+    ARGS+=(--component_advantages)
     ;;
 esac
 

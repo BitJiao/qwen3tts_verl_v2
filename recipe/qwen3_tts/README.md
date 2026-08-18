@@ -272,6 +272,49 @@ path. That path is monotonic by construction, making such a term identically
 zero. `alignment_reward.py` therefore combines ordinary S/D/I with the
 explicit paid backward-reset hypothesis from `segmental_alignment.py`.
 
+#### Linear Tone3 and component advantages
+
+Set `TONE_REWARD_MODE=linear` to use the clipped linear score
+`max(0, 1 - (S + D + I) / N)`. The reward also returns S/D/I diagnostics.
+`COMPONENT_ADVANTAGES=1` independently normalizes the three error components
+within each rollout group so that one error type cannot hide the training
+signal from another. A positive `COMPONENT_RESIDUAL_WEIGHT` keeps the scalar
+group advantage as the anchor and adds a clipped component residual.
+
+```bash
+REWARD_FN=recipe.qwen3_tts.tone_per_reward:compute_score \
+TONE_REWARD_MODE=linear \
+COMPONENT_ADVANTAGES=1 \
+COMPONENT_RESIDUAL_WEIGHT=0.25 \
+COMPONENT_ADVANTAGE_CLIP=2.0 \
+bash recipe/qwen3_tts/run_qwen3_tts_grpo.sh
+```
+
+The local and Ray trainers use the same component calculation. Set
+`COMPONENT_SUBSTITUTION_WEIGHT`, `COMPONENT_DELETION_WEIGHT`, and
+`COMPONENT_INSERTION_WEIGHT` to control their relative contribution.
+
+#### Sequence-structure reward
+
+`min_pr_structure` starts from minimum Tone3 precision/recall and adds
+deterministic penalties for adjacent-repeat count errors and trailing EOS
+alignment errors. Annotate a JSONL dataset once before training:
+
+```bash
+python scripts/annotate_sequence_structure.py \
+  --input data/train.jsonl \
+  --output data/train.structure.jsonl \
+  --manifest data/train.structure.manifest.json
+
+TONE_REWARD_MODE=min_pr_structure \
+TONE_COUNT_WEIGHT=0.25 \
+TONE_EOS_WEIGHT=0.25 \
+bash recipe/qwen3_tts/run_qwen3_tts_grpo.sh
+```
+
+The annotation command records input and output SHA-256 hashes and refuses to
+overwrite existing outputs.
+
 ### Temporal coverage GRPO
 
 `temporal_coverage_reward.py` keeps the Structured sequence score, but adds

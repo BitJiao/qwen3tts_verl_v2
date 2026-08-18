@@ -159,6 +159,20 @@ def test_exponential_tone_reward_uses_tone3_per(monkeypatch):
     assert math.isclose(score, math.exp(-10.0))
 
 
+def test_linear_tone_reward_matches_one_minus_tone3_per(monkeypatch):
+    monkeypatch.setenv("TONE_REWARD_MODE", "linear")
+    _patch_tone_reward_dependencies(monkeypatch, ["老师今天", "老是今天"])
+
+    scores = tone_per_reward.compute_scores(
+        sample={"text": "老师今天", "language": "Chinese"},
+        wavs=[np.ones(16000, dtype=np.float32), np.ones(16000, dtype=np.float32)],
+        sample_rate=16000,
+        audio_codes_list=[None, None],
+    )
+
+    assert scores == [1.0, 0.75]
+
+
 def test_posterior_reward_breaks_equal_tone_per_ties(monkeypatch):
     monkeypatch.setenv("TONE_REWARD_MODE", "posterior")
     monkeypatch.setenv("TONE_POSTERIOR_TIE_WEIGHT", "0.25")
@@ -191,6 +205,62 @@ def test_min_pr_mode_does_not_run_asr_posterior(monkeypatch):
     )
 
     assert scores == [1.0, 2 / 3]
+
+
+def test_tone_reward_results_expose_content_diagnostics(monkeypatch):
+    monkeypatch.setenv("TONE_REWARD_MODE", "min_pr")
+    _patch_tone_reward_dependencies(monkeypatch, ["老师", "老师师"])
+
+    results = tone_per_reward.compute_reward_results(
+        sample={"text": "老师", "language": "Chinese"},
+        wavs=[np.ones(16000, dtype=np.float32), np.ones(32000, dtype=np.float32)],
+        sample_rate=16000,
+        audio_codes_list=[None, None],
+    )
+
+    assert [result["score"] for result in results] == [1.0, 2 / 3]
+    assert results[0]["diagnostics"] == {
+        "valid": True,
+        "mode": "min_pr",
+        "hypothesis": "老师",
+        "reference_length": 2,
+        "hypothesis_length": 2,
+        "substitutions": 0,
+        "deletions": 0,
+        "insertions": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "duration": 1.0,
+    }
+    assert results[1]["diagnostics"]["insertions"] == 1
+    assert results[1]["diagnostics"]["precision"] == 2 / 3
+    assert results[1]["diagnostics"]["recall"] == 1.0
+
+
+def test_min_pr_structure_reward_orders_normal_repeat_and_early_eos(monkeypatch):
+    monkeypatch.setenv("TONE_REWARD_MODE", "min_pr_structure")
+    monkeypatch.setenv("TONE_COUNT_WEIGHT", "0.25")
+    monkeypatch.setenv("TONE_EOS_WEIGHT", "0.25")
+    hypotheses = ["甲乙甲乙甲乙结束", "甲乙甲乙甲乙甲乙结束", "甲乙甲乙甲乙"]
+    _patch_tone_reward_dependencies(monkeypatch, hypotheses)
+    from recipe.qwen3_tts.sequence_structure import annotate_sequence_structure
+
+    results = tone_per_reward.compute_reward_results(
+        sample={
+            "text": "甲乙甲乙甲乙结束",
+            "language": "Chinese",
+            "sequence_structure": annotate_sequence_structure("甲乙甲乙甲乙结束"),
+        },
+        wavs=[np.ones(16000, dtype=np.float32) for _ in hypotheses],
+        sample_rate=16000,
+        audio_codes_list=[None] * len(hypotheses),
+    )
+
+    scores = [result["score"] for result in results]
+    assert scores[0] > scores[1]
+    assert scores[0] > scores[2]
+    assert results[1]["diagnostics"]["count_error"] > 0.0
+    assert results[2]["diagnostics"]["eos_error"] > 0.0
 
 
 def test_pure_weighted_sdi_skips_posterior_duration_and_reset(monkeypatch):

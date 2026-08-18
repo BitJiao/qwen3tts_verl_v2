@@ -76,6 +76,29 @@ def parse_args():
     parser.add_argument("--max_grad_norm", type=float, default=1.0)
     parser.add_argument("--sub_talker_loss_coef", type=float, default=0.3)
     parser.add_argument("--advantage_eps", type=float, default=1e-6)
+    parser.add_argument(
+        "--component_advantages",
+        action="store_true",
+        help="Standardize Tone3 S/D/I components independently within each rollout group.",
+    )
+    parser.add_argument("--component_substitution_weight", type=float, default=1.0)
+    parser.add_argument("--component_deletion_weight", type=float, default=1.0)
+    parser.add_argument("--component_insertion_weight", type=float, default=1.0)
+    parser.add_argument(
+        "--component_residual_weight",
+        type=float,
+        default=0.0,
+        help=(
+            "When positive, use scalar group advantage plus this weight times the "
+            "clipped component advantage. Zero preserves pure component advantages."
+        ),
+    )
+    parser.add_argument(
+        "--component_advantage_clip",
+        type=float,
+        default=2.0,
+        help="Absolute clipping bound for the component residual in hybrid mode.",
+    )
     parser.add_argument("--policy_epochs", type=int, default=1)
     parser.add_argument(
         "--policy_minibatches",
@@ -866,6 +889,157 @@ def group_advantages(rewards: list[float], eps: float) -> torch.Tensor:
     return (values - values.mean()) / (std + eps)
 
 
+def component_group_advantages(
+    reward_results: list[dict[str, Any]],
+    eps: float,
+    substitution_weight: float = 1.0,
+    deletion_weight: float = 1.0,
+    insertion_weight: float = 1.0,
+) -> tuple[torch.Tensor, dict[str, bool]]:
+    """Combine independently normalized Tone3 S/D/I group advantages."""
+    component_weights = {
+        "substitutions": float(substitution_weight),
+        "deletions": float(deletion_weight),
+        "insertions": float(insertion_weight),
+    }
+    if any(weight < 0.0 for weight in component_weights.values()):
+        raise ValueError("component advantage weights must be >= 0")
+    if not any(component_weights.values()):
+        raise ValueError("at least one component advantage weight must be positive")
+
+    diagnostics = [result.get("diagnostics", {}) for result in reward_results]
+    required = {"reference_length", *component_weights}
+    if not diagnostics or any(
+        item.get("valid") is not True or not required.issubset(item)
+        for item in diagnostics
+    ):
+        fallback = group_advantages(
+            [float(result.get("score", -1.0)) for result in reward_results], eps
+        )
+        return fallback, {"scalar_fallback": bool(torch.count_nonzero(fallback))}
+
+    total = torch.zeros(len(diagnostics), dtype=torch.float32)
+    active: dict[str, bool] = {}
+    active_weight_square_sum = 0.0
+    for name, weight in component_weights.items():
+        if weight == 0.0:
+            active[name] = False
+            continue
+        component_rewards = [
+            -float(item[name]) / max(float(item["reference_length"]), 1.0)
+            for item in diagnostics
+        ]
+        advantage = group_advantages(component_rewards, eps)
+        is_active = bool(torch.count_nonzero(advantage))
+        active[name] = is_active
+        if is_active:
+            total += weight * advantage
+            active_weight_square_sum += weight * weight
+
+    if active_weight_square_sum > 0.0:
+        total /= math.sqrt(active_weight_square_sum)
+    return total, active
+
+
+def hybrid_component_group_advantages(
+    rewards: list[float],
+    reward_results: list[dict[str, Any]],
+    eps: float,
+    residual_weight: float,
+    component_clip: float,
+    substitution_weight: float = 1.0,
+    deletion_weight: float = 1.0,
+    insertion_weight: float = 1.0,
+) -> tuple[torch.Tensor, dict[str, bool]]:
+    """Anchor GRPO ordering to scalar Tone3 reward and add clipped S/D/I credit."""
+    if residual_weight <= 0.0:
+        raise ValueError("component residual weight must be positive in hybrid mode")
+    if component_clip <= 0.0:
+        raise ValueError("component advantage clip must be positive in hybrid mode")
+
+    scalar = group_advantages(rewards, eps)
+    component, active = component_group_advantages(
+        reward_results,
+        eps,
+        substitution_weight=substitution_weight,
+        deletion_weight=deletion_weight,
+        insertion_weight=insertion_weight,
+    )
+    if "scalar_fallback" in active:
+        return scalar, active
+    component = component.clamp(min=-component_clip, max=component_clip)
+    return (scalar + residual_weight * component) / (1.0 + residual_weight), active
+
+
+def reward_diagnostic_summary(reward_results: list[dict[str, Any]]) -> dict[str, float]:
+    """Aggregate content diagnostics without coupling the trainer to a reward."""
+    if not reward_results:
+        return {}
+    diagnostics = [result.get("diagnostics", {}) for result in reward_results]
+    valid = [item for item in diagnostics if item.get("valid") is True]
+    summary = {"reward_valid_fraction": len(valid) / len(diagnostics)}
+    if not valid:
+        return summary
+
+    for key in (
+        "substitutions",
+        "deletions",
+        "insertions",
+        "precision",
+        "recall",
+        "duration",
+        "aeam_penalty",
+        "count_error",
+        "eos_error",
+        "trailing_deletions",
+        "trailing_insertions",
+        "tone3_edit_count",
+        "speechjudge_score",
+    ):
+        values = [float(item[key]) for item in valid if key in item]
+        if values:
+            summary[f"reward_{key}_mean"] = float(np.mean(values))
+
+    edit_items = [
+        item for item in valid if all(key in item for key in ("substitutions", "deletions", "insertions"))
+    ]
+    if edit_items:
+        summary["reward_exact_match_fraction"] = float(
+            np.mean(
+                [
+                    int(item["substitutions"]) + int(item["deletions"]) + int(item["insertions"]) == 0
+                    for item in edit_items
+                ]
+            )
+        )
+
+    judge_items = [item for item in valid if "speechjudge_valid" in item]
+    if judge_items:
+        judge_valid = [item for item in judge_items if item["speechjudge_valid"] is True]
+        summary["reward_speechjudge_valid_fraction"] = len(judge_valid) / len(judge_items)
+        judge_scores = [float(item["speechjudge_score"]) for item in judge_valid]
+        if judge_scores:
+            summary["reward_speechjudge_std"] = float(np.std(judge_scores))
+            summary["reward_speechjudge_unique_count"] = float(len(set(judge_scores)))
+
+    frame_results = [result for result in reward_results if result.get("frame_rewards")]
+    if frame_results:
+        frame_values = [
+            float(value)
+            for result in frame_results
+            for value in result["frame_rewards"][:-1]
+        ]
+        eos_values = [float(result["frame_rewards"][-1]) for result in frame_results]
+        if frame_values:
+            summary["reward_negative_frame_fraction"] = float(
+                np.mean([value < 0.0 for value in frame_values])
+            )
+        summary["reward_negative_eos_fraction"] = float(
+            np.mean([value < 0.0 for value in eos_values])
+        )
+    return summary
+
+
 def temporal_action_advantages(
     reward_results: list[dict[str, Any]],
     sequence_advantages: torch.Tensor,
@@ -974,6 +1148,19 @@ def main():
         raise ValueError("--temporal_token_rewards currently requires --algorithm grpo")
     if args.temporal_reward_weight < 0.0:
         raise ValueError("--temporal_reward_weight must be >= 0")
+    if args.component_residual_weight < 0.0:
+        raise ValueError("--component_residual_weight must be >= 0")
+    if args.component_advantage_clip <= 0.0:
+        raise ValueError("--component_advantage_clip must be > 0")
+    component_weights = (
+        args.component_substitution_weight,
+        args.component_deletion_weight,
+        args.component_insertion_weight,
+    )
+    if any(weight < 0.0 for weight in component_weights):
+        raise ValueError("component advantage weights must be >= 0")
+    if args.component_advantages and not any(component_weights):
+        raise ValueError("component advantages require at least one positive weight")
 
     local_model_dir = resolve_local_model_dir(args.model_path)
     device = torch.device(args.device if torch.cuda.is_available() or not args.device.startswith("cuda") else "cpu")
@@ -1036,6 +1223,14 @@ def main():
                 "policy_epochs": args.policy_epochs,
                 "policy_minibatches": args.policy_minibatches,
                 "sub_talker_loss_coef": args.sub_talker_loss_coef,
+                "component_advantages": args.component_advantages,
+                "component_weights": {
+                    "substitutions": args.component_substitution_weight,
+                    "deletions": args.component_deletion_weight,
+                    "insertions": args.component_insertion_weight,
+                },
+                "component_residual_weight": args.component_residual_weight,
+                "component_advantage_clip": args.component_advantage_clip,
                 "num_epochs": args.num_epochs,
                 "max_steps": args.max_steps,
                 "steps_per_epoch": steps_per_epoch,
@@ -1070,7 +1265,14 @@ def main():
             step_ratios = []
             step_kls = []
             step_grad_norms = []
+            step_reward_results = []
             zero_advantage_groups = 0
+            component_active_groups = {
+                "substitutions": 0,
+                "deletions": 0,
+                "insertions": 0,
+                "scalar_fallback": 0,
+            }
 
             for rollout_model in rollout_models:
                 rollout_model.model.eval()
@@ -1096,7 +1298,32 @@ def main():
                     reward_metadata=reward_metadata,
                 )
                 rewards = [float(result["score"]) for result in reward_results]
-                advantages = group_advantages(rewards, args.advantage_eps).to(device)
+                step_reward_results.extend(reward_results)
+                if args.component_advantages:
+                    if args.component_residual_weight > 0.0:
+                        advantages, active_components = hybrid_component_group_advantages(
+                            rewards,
+                            reward_results,
+                            args.advantage_eps,
+                            residual_weight=args.component_residual_weight,
+                            component_clip=args.component_advantage_clip,
+                            substitution_weight=args.component_substitution_weight,
+                            deletion_weight=args.component_deletion_weight,
+                            insertion_weight=args.component_insertion_weight,
+                        )
+                    else:
+                        advantages, active_components = component_group_advantages(
+                            reward_results,
+                            args.advantage_eps,
+                            substitution_weight=args.component_substitution_weight,
+                            deletion_weight=args.component_deletion_weight,
+                            insertion_weight=args.component_insertion_weight,
+                        )
+                    for name, active in active_components.items():
+                        component_active_groups[name] += int(active)
+                    advantages = advantages.to(device)
+                else:
+                    advantages = group_advantages(rewards, args.advantage_eps).to(device)
                 if torch.count_nonzero(advantages).item() == 0:
                     zero_advantage_groups += 1
                 step_rewards.extend(rewards)
@@ -1242,12 +1469,17 @@ def main():
                         "kl_approx_mean": float(np.mean(step_kls)) if step_kls else math.nan,
                         "kl_coef": args.kl_coef,
                         "zero_advantage_groups": zero_advantage_groups,
+                        "component_active_substitution_groups": component_active_groups["substitutions"],
+                        "component_active_deletion_groups": component_active_groups["deletions"],
+                        "component_active_insertion_groups": component_active_groups["insertions"],
+                        "component_scalar_fallback_groups": component_active_groups["scalar_fallback"],
                         "grad_norm": float(np.mean(step_grad_norms)) if step_grad_norms else math.nan,
                         "generated_rollouts": generated_rollouts,
                         "rollout_seconds": rollout_seconds,
                         "train_seconds": train_seconds,
                         "step_seconds": step_seconds,
                         "rollouts_per_second": generated_rollouts / max(step_seconds, 1e-6),
+                        **reward_diagnostic_summary(step_reward_results),
                     },
                     ensure_ascii=False,
                 ),

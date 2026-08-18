@@ -13,6 +13,7 @@ import soundfile as sf
 from recipe.qwen3_tts import wer_sim_reward
 from recipe.qwen3_tts.aeam_soft_reward import aeam_soft_penalty, load_thresholds
 from recipe.qwen3_tts.alignment_reward import alignment_reward_components
+from recipe.qwen3_tts.sequence_structure import structure_components
 
 
 @dataclass(frozen=True)
@@ -194,27 +195,32 @@ def compute_score(sample, wav, sample_rate, audio_codes) -> float:
     return compute_scores(sample, [wav], sample_rate, [audio_codes])[0]
 
 
-def _min_precision_recall(stats: EditStats, reference_length: int) -> float:
+def _precision_recall(stats: EditStats, reference_length: int) -> tuple[float, float]:
     matches = max(reference_length - stats.substitutions - stats.deletions, 0)
     hypothesis_length = matches + stats.substitutions + stats.insertions
     precision = matches / hypothesis_length if hypothesis_length else 0.0
     recall = matches / reference_length if reference_length else 0.0
+    return precision, recall
+
+
+def _min_precision_recall(stats: EditStats, reference_length: int) -> float:
+    precision, recall = _precision_recall(stats, reference_length)
     return min(precision, recall)
 
 
-def compute_scores(
+def compute_reward_results(
     sample,
     wavs,
     sample_rate,
     audio_codes_list,
     reward_metadata=None,
-) -> list[float]:
+) -> list[dict]:
     del audio_codes_list
     if not wavs:
         return []
 
     mode = os.environ.get("TONE_REWARD_MODE", "exp").lower()
-    if mode not in {"exp", "posterior", "structured", "min_pr"}:
+    if mode not in {"linear", "exp", "posterior", "structured", "min_pr", "min_pr_structure"}:
         raise ValueError(f"unknown TONE_REWARD_MODE={mode}")
 
     invalid_value = _env_float("REWARD_INVALID_VALUE", "-1.0")
@@ -223,7 +229,10 @@ def compute_scores(
     valid_indices: list[int] = []
     valid_wavs: list[np.ndarray] = []
     durations: list[float] = []
-    scores = [invalid_value] * len(wavs)
+    results = [
+        {"score": invalid_value, "diagnostics": {"valid": False, "mode": mode}}
+        for _ in wavs
+    ]
     for index, wav in enumerate(wavs):
         if wav is None:
             continue
@@ -236,25 +245,66 @@ def compute_scores(
         durations.append(duration)
 
     if not valid_wavs:
-        return scores
+        return results
 
     target_text = str(sample.get("text") or sample.get("target_text") or "")
     reference = wer_sim_reward._pinyin_tokens(target_text)
     if not reference:
-        return scores
+        return results
     language = sample.get("language") or os.environ.get("ASR_LANGUAGE") or "Chinese"
     hypotheses = wer_sim_reward._transcribe_many(valid_wavs, sample_rate, language=language)
-    edit_stats = [
-        _tone3_edit_stats(reference, wer_sim_reward._pinyin_tokens(hypothesis))
-        for hypothesis in hypotheses
-    ]
+    hypothesis_tokens = [wer_sim_reward._pinyin_tokens(hypothesis) for hypothesis in hypotheses]
+    edit_stats = [_tone3_edit_stats(reference, tokens) for tokens in hypothesis_tokens]
     reference_length = len(reference)
+    for index, hypothesis, tokens, stats, duration in zip(
+        valid_indices, hypotheses, hypothesis_tokens, edit_stats, durations
+    ):
+        precision, recall = _precision_recall(stats, reference_length)
+        results[index]["diagnostics"] = {
+            "valid": True,
+            "mode": mode,
+            "hypothesis": hypothesis,
+            "reference_length": reference_length,
+            "hypothesis_length": len(tokens),
+            "substitutions": stats.substitutions,
+            "deletions": stats.deletions,
+            "insertions": stats.insertions,
+            "precision": precision,
+            "recall": recall,
+            "duration": duration,
+        }
 
-    if mode == "exp":
+    if mode == "linear":
+        valid_scores = [
+            max(0.0, 1.0 - stats.distance / reference_length) for stats in edit_stats
+        ]
+    elif mode == "exp":
         beta = _env_float("TONE_REWARD_BETA", "20.0")
         valid_scores = [math.exp(-beta * stats.distance / reference_length) for stats in edit_stats]
     elif mode == "min_pr":
         valid_scores = [_min_precision_recall(stats, reference_length) for stats in edit_stats]
+    elif mode == "min_pr_structure":
+        count_weight = _env_float("TONE_COUNT_WEIGHT", "0.25")
+        eos_weight = _env_float("TONE_EOS_WEIGHT", "0.25")
+        structure = sample.get("sequence_structure")
+        if not isinstance(structure, dict):
+            raise ValueError("TONE_REWARD_MODE=min_pr_structure requires sequence_structure")
+        valid_scores = []
+        for index, stats, tokens in zip(valid_indices, edit_stats, hypothesis_tokens):
+            components = structure_components(structure, reference, tokens)
+            valid_scores.append(
+                _min_precision_recall(stats, reference_length)
+                - count_weight * components.count_error
+                - eos_weight * components.eos_error
+            )
+            results[index]["diagnostics"].update(
+                {
+                    "count_error": components.count_error,
+                    "eos_error": components.eos_error,
+                    "trailing_deletions": components.trailing_deletions,
+                    "trailing_insertions": components.trailing_insertions,
+                }
+            )
     else:
         tie_weight = _env_float("TONE_POSTERIOR_TIE_WEIGHT", "0.25")
         posterior_rank = [0.0] * len(valid_wavs)
@@ -282,14 +332,13 @@ def compute_scores(
                 else 0.0
             )
             valid_scores = []
-            for stats, rank, duration, hypothesis in zip(
-                edit_stats, posterior_rank, durations, hypotheses
+            for stats, rank, duration, hypothesis_tokens_for_sample in zip(
+                edit_stats, posterior_rank, durations, hypothesis_tokens
             ):
-                hypothesis_tokens = wer_sim_reward._pinyin_tokens(hypothesis)
                 if repeat_weight != 0.0:
                     alignment = alignment_reward_components(
                         reference,
-                        hypothesis_tokens,
+                        hypothesis_tokens_for_sample,
                         substitutions=stats.substitutions,
                         deletions=stats.deletions,
                         insertions=stats.insertions,
@@ -334,7 +383,28 @@ def compute_scores(
         valid_scores = [
             score - aeam_weight * penalty for score, penalty in zip(valid_scores, penalties)
         ]
+        for index, penalty in zip(valid_indices, penalties):
+            results[index]["diagnostics"]["aeam_penalty"] = float(penalty)
 
     for index, score in zip(valid_indices, valid_scores):
-        scores[index] = float(score)
-    return scores
+        results[index]["score"] = float(score)
+    return results
+
+
+def compute_scores(
+    sample,
+    wavs,
+    sample_rate,
+    audio_codes_list,
+    reward_metadata=None,
+) -> list[float]:
+    return [
+        float(result["score"])
+        for result in compute_reward_results(
+            sample,
+            wavs,
+            sample_rate,
+            audio_codes_list,
+            reward_metadata=reward_metadata,
+        )
+    ]
